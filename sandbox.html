@@ -1,0 +1,44 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>sandbox</title>
+<!-- Loaded in <iframe sandbox="allow-scripts"> (no allow-same-origin => opaque origin).
+     The CSP blocks all network access, including from the Workers started below. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; worker-src blob:">
+<script>
+// Body of the Worker. Each test case gets a brand-new Worker, so no state
+// carries over between cases, and the page can kill one that never returns.
+function workerMain() {
+  onmessage = (e) => {
+    try {
+      postMessage({ json: (0, eval)(e.data) });
+    } catch (err) {
+      postMessage({ error: String((err && err.message) || err) });
+    }
+  };
+}
+const workerUrl = URL.createObjectURL(new Blob(["(" + workerMain + ")()"], { type: "text/javascript" }));
+
+// Request:  { id, program, timeoutMs }   program = judge.mjs callSource(...), or { ping: true }
+// Response: { id, ms, json } | { id, ms, error }, or { ready: true } (on load and on ping)
+addEventListener("message", (e) => {
+  if (e.source !== parent) return;
+  if (e.data.ping) return parent.postMessage({ ready: true }, "*");
+  const { id, program, timeoutMs } = e.data;
+  const start = Date.now();
+  const worker = new Worker(workerUrl);
+  let done = false;
+  const finish = (result) => {
+    if (done) return;
+    done = true;
+    clearTimeout(timer);
+    worker.terminate();
+    parent.postMessage({ id, ms: Date.now() - start, ...result }, "*");
+  };
+  const timer = setTimeout(() => finish({ error: "Time limit exceeded" }), timeoutMs);
+  worker.onmessage = (m) => finish(m.data);
+  worker.onerror = (err) => finish({ error: err.message || "Error" });
+  worker.postMessage(program);
+});
+
+parent.postMessage({ ready: true }, "*");
+</script>
