@@ -1,0 +1,18 @@
+{
+  "client_id": "DUMMY-CLIENT-ID.apps.googleusercontent.com",
+  "client_secret": "DUMMY-CLIENT-SECRET",
+  "redirect_uri": "https://davepagurek.com/codegolf/api/callback",
+  "auth_url": "https://accounts.google.com/o/oauth2/v2/auth",
+  "token_url": "https://oauth2.googleapis.com/token",
+  "allowed_domain": "usebutter.com",
+  "timezone": "America/Toronto",
+  "epoch_monday": "2026-12-07",
+  "open": { "weekday": "Mon", "time": "00:00" },
+  "reveal": { "weekday": "Fri", "time": "16:00" },
+  "max_code_bytes": 2048,
+  "session_days": 30,
+  "data_dir": "data",
+  "problems_dir": "problems",
+  "test_mode": false,
+  "now_override": null
+}

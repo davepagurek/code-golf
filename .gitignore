@@ -1,0 +1,12 @@
+.DS_Store
+node_modules/
+
+# Real config (holds the OAuth client secret); config.example.json is tracked
+config.json
+
+# Runtime storage; data/.htaccess stays tracked so the dir is always denied
+data/*
+!data/.htaccess
+
+# Scratch space for problem authoring (reference solutions are not checked in)
+.work/

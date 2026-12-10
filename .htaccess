@@ -1,0 +1,23 @@
+Options -Indexes
+DirectoryIndex index.html
+
+# Browsers refuse module scripts/workers served with the wrong MIME type.
+AddType text/javascript .mjs
+
+# Never serve config, scripts or notes, even if one lands in a public dir.
+<FilesMatch "^(config.*\.json|.*\.(md|sh|pl))$">
+  Require all denied
+</FilesMatch>
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteBase /codegolf/
+
+  # Private paths. The CGI reads problems/ and data/ from disk; the web never does.
+  RewriteRule ^(problems|data|tools|tests|\.claude|\.git)(/|$) - [F,L]
+  # Any dotfile or dot-directory (.git, .gitignore, .work, ...).
+  RewriteRule (^|/)\. - [F,L]
+
+  # /codegolf/api/<endpoint> -> the single CGI, endpoint in PATH_INFO.
+  RewriteRule ^api/(?!golf\.cgi)(.+)$ api/golf.cgi/$1 [L,QSA]
+</IfModule>
