@@ -29,11 +29,11 @@
   <div id="game" class="columns" hidden>
     <section id="problem"></section>
 
-    <section>
+    <section id="editor-pane">
       <textarea id="code" aria-label="Your solution"></textarea>
       <p><span id="bytes">0 bytes</span> <span id="limit-note" class="over" hidden></span> <span id="save-status"></span></p>
       <p>
-        <button id="run" type="button">Run</button>
+        <button id="run" type="button" title="Run all tests (Ctrl+Enter or ⌘+Enter)">Run</button>
         <button id="submit" type="button" disabled>Submit</button>
       </p>
       <p id="submit-result"></p>
@@ -43,6 +43,7 @@
     </section>
   </div>
 
+  <!-- Shown full width when you're not playing; moved under the editor when you are. -->
   <section id="leaderboard-section" hidden>
     <h2>Leaderboard</h2>
     <div id="leaderboard"></div>

@@ -60,6 +60,8 @@ function setUpGame({ week, open, problem, entry }) {
 
   title.hidden = true; // the problem section has its own heading
   document.getElementById("game").hidden = false;
+  document.getElementById("editor-pane").append(document.getElementById("leaderboard-section"));
+  document.body.classList.add("two-pane");
   document.getElementById("problem").replaceChildren();
   renderProblem(document.getElementById("problem"), problem);
 
@@ -120,6 +122,11 @@ function setUpGame({ week, open, problem, entry }) {
     const r = results[selected];
     const lines = [`Input:    ${show(c.input)}`, `Expected: ${show(c.output)}`];
     if (r) lines.push(r.error ? `Error:    ${r.error}` : `Actual:   ${show(r.actual)}`);
+    if (r && r.logs && r.logs.length) {
+      lines.push("Console:");
+      for (const line of r.logs) lines.push(...line.split("\n").map((part) => `  ${part}`));
+      if (r.truncated) lines.push("  (output cut off)");
+    }
     detailEl.textContent = lines.join("\n");
     detailEl.hidden = false;
   }
@@ -136,7 +143,8 @@ function setUpGame({ week, open, problem, entry }) {
     submitBtn.disabled = !(open && !running && passedSource !== null && src === passedSource && byteLength(src) > 0 && byteLength(src) <= maxBytes);
   }
 
-  runBtn.addEventListener("click", async () => {
+  async function runAll() {
+    if (running) return;
     const src = editor.getValue();
     running = true;
     runBtn.disabled = true;
@@ -153,6 +161,17 @@ function setUpGame({ week, open, problem, entry }) {
     running = false;
     runBtn.disabled = false;
     updateSubmit();
+  }
+  runBtn.addEventListener("click", runAll);
+
+  // Ctrl+Enter or Cmd+Enter runs every test. The editor handles it while it has focus (so no newline
+  // is typed); anywhere else on the page the document handler does.
+  editor.addKeyMap({ "Ctrl-Enter": runAll, "Cmd-Enter": runAll });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.defaultPrevented) {
+      e.preventDefault();
+      runAll();
+    }
   });
 
   const bestEl = document.getElementById("best");

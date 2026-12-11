@@ -10,6 +10,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import vm from "node:vm";
+import { format } from "node:util";
 import { DEFAULT_LIMITS, byteLength, callSource, checkOutput } from "../judge.mjs";
 
 const [dir, solutionPath] = process.argv.slice(2);
@@ -23,9 +24,12 @@ const src = readFileSync(solutionPath, "utf8");
 
 function runCase(c) {
   const start = Date.now();
+  const logs = [];
+  const print = (...args) => logs.push(format(...args));
+  const sandbox = { console: { log: print, info: print, warn: print, error: print, debug: print } };
   let result;
   try {
-    const json = vm.runInNewContext(callSource(src, c.input), Object.create(null), {
+    const json = vm.runInNewContext(callSource(src, c.input), sandbox, {
       timeout: DEFAULT_LIMITS.timeoutMs,
     });
     result = checkOutput(json, c.output);
@@ -34,6 +38,7 @@ function runCase(c) {
     result = { ok: false, error: timedOut ? "Time limit exceeded" : String((e && e.message) || e) };
   }
   result.ms = Date.now() - start;
+  result.logs = logs;
   return result;
 }
 
@@ -41,6 +46,7 @@ const results = cases.map(runCase);
 results.forEach((r, i) => {
   const detail = r.ok ? "" : r.error ? `  error: ${r.error}` : `  got ${JSON.stringify(r.actual)}, want ${JSON.stringify(cases[i].output)}`;
   console.log(`${r.ok ? "PASS" : "FAIL"} #${i + 1} (${r.ms} ms)${detail}`);
+  for (const line of r.logs) console.log(`      console: ${line}`);
 });
 const passed = results.filter((r) => r.ok).length;
 console.log(`${passed}/${results.length} passed, ${byteLength(src)} bytes`);

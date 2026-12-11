@@ -7,7 +7,32 @@
 <script>
 // Body of the Worker. Each test case gets a brand-new Worker, so no state
 // carries over between cases, and the page can kill one that never returns.
+// console.* is replaced so what a solution prints can be shown next to its test case. Lines are
+// posted as they happen, so they survive a time-out; a runaway loop is cut off after 200 lines.
 function workerMain() {
+  const MAX_LINES = 200, MAX_LINE = 2000, MAX_CHARS = 20000;
+  let lines = 0, chars = 0, truncated = false;
+  const show = (v) => {
+    if (typeof v === "string") return v;
+    if (typeof v === "bigint") return v + "n";
+    if (v === null || typeof v !== "object") return String(v);
+    if (v instanceof Error) return String(v);
+    try { return JSON.stringify(v); } catch { return String(v); }
+  };
+  const print = (...args) => {
+    if (truncated) return;
+    const line = args.map(show).join(" ").slice(0, MAX_LINE);
+    if (lines >= MAX_LINES || chars + line.length > MAX_CHARS) {
+      truncated = true;
+      postMessage({ truncated: true });
+      return;
+    }
+    lines++;
+    chars += line.length;
+    postMessage({ log: line });
+  };
+  for (const level of ["log", "info", "warn", "error", "debug"]) console[level] = print;
+
   onmessage = (e) => {
     try {
       postMessage({ json: (0, eval)(e.data) });
@@ -19,7 +44,7 @@ function workerMain() {
 const workerUrl = URL.createObjectURL(new Blob(["(" + workerMain + ")()"], { type: "text/javascript" }));
 
 // Request:  { id, program, timeoutMs }   program = judge.mjs callSource(...), or { ping: true }
-// Response: { id, ms, json } | { id, ms, error }, or { ready: true } (on load and on ping)
+// Response: { id, ms, logs, truncated, json } | { id, ms, logs, truncated, error }, or { ready: true } (on load and on ping)
 addEventListener("message", (e) => {
   if (e.source !== parent) return;
   if (e.data.ping) return parent.postMessage({ ready: true }, "*");
@@ -27,15 +52,21 @@ addEventListener("message", (e) => {
   const start = Date.now();
   const worker = new Worker(workerUrl);
   let done = false;
+  const logs = [];
+  let truncated = false;
   const finish = (result) => {
     if (done) return;
     done = true;
     clearTimeout(timer);
     worker.terminate();
-    parent.postMessage({ id, ms: Date.now() - start, ...result }, "*");
+    parent.postMessage({ id, ms: Date.now() - start, logs, truncated, ...result }, "*");
   };
   const timer = setTimeout(() => finish({ error: "Time limit exceeded" }), timeoutMs);
-  worker.onmessage = (m) => finish(m.data);
+  worker.onmessage = (m) => {
+    if ("log" in m.data) logs.push(m.data.log);
+    else if (m.data.truncated) truncated = true;
+    else finish(m.data);
+  };
   worker.onerror = (err) => finish({ error: err.message || "Error" });
   worker.postMessage(program);
 });

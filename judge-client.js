@@ -35,7 +35,7 @@ export function createJudge(frame) {
 
   // Runs src against each case in order, calling onResult(i, result) as each finishes.
   // After one case hits the time limit the rest are skipped, so an infinite loop costs 2 s, not 2 s per case.
-  // -> [{ ok, actual } | { ok: false, error }]
+  // -> [{ ok, actual, logs, truncated } | { ok: false, error, logs, truncated }]  (logs = what console.* printed)
   async function runCases(src, cases, onResult = () => {}) {
     const results = [];
     let timedOut = false;
@@ -46,6 +46,8 @@ export function createJudge(frame) {
       } else {
         const res = await runInSandbox(callSource(src, cases[i].input));
         result = res.error ? { ok: false, error: res.error } : checkOutput(res.json, cases[i].output);
+        result.logs = res.logs || [];
+        result.truncated = !!res.truncated;
         timedOut = res.error === "Time limit exceeded";
       }
       results.push(result);

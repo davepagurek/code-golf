@@ -30,14 +30,28 @@ pre { overflow-x: auto; }
   .columns { grid-template-columns: 1fr; }
 }
 
-/* Side by side, each pane scrolls on its own, so a long problem can be read with the code still in view. */
+/* Side by side (the play page with a game on it): the page is exactly one window tall and each pane
+   scrolls on its own, so a long problem can be read with the code still in view. */
 @media (min-width: 50.01rem) {
-  #game {
-    height: calc(100vh - 7rem);
-    height: calc(100dvh - 7rem);
-    min-height: 20rem;
+  body.two-pane {
+    box-sizing: border-box;
+    height: 100vh;
+    height: 100dvh;
+    display: flex;
+    flex-direction: column;
   }
-  #game > section {
+  body.two-pane main {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  body.two-pane #game {
+    flex: 1;
+    min-height: 0;
+    grid-template-rows: minmax(0, 1fr);
+  }
+  body.two-pane #game > section {
     overflow-y: auto;
     scrollbar-gutter: stable;
   }
