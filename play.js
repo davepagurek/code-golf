@@ -1,6 +1,6 @@
 import { byteLength } from "./judge.mjs";
 import { createJudge } from "./judge-client.js";
-import { api, element, me, renderLeaderboard, renderProblem } from "./site.js";
+import { api, element, formatCode, highlightCode, me, renderLeaderboard, renderProblem } from "./site.js";
 
 const notice = document.getElementById("notice");
 const title = document.getElementById("title");
@@ -87,6 +87,57 @@ function setUpGame({ week, open, problem, entry }) {
     limitNote.hidden = !over;
     limitNote.textContent = over ? `over the ${maxBytes} byte limit` : "";
   }
+
+  // --- Formatted view -----------------------------------------------------------
+  // A read-only, prettified copy of whatever is in the editor right now, laid over the editor until
+  // closed. It never touches the editor's text, so there is nothing to undo.
+  const viewEl = document.getElementById("format-view");
+  const viewCode = document.getElementById("format-code");
+  const viewNote = document.getElementById("format-note");
+  const formatBtn = document.getElementById("format");
+  const closeBtn = document.getElementById("format-close");
+  let viewToken = 0; // a newer open or a close cancels a format that is still loading
+
+  function closeView() {
+    viewToken++;
+    if (viewEl.hidden) return;
+    const hadFocus = viewEl.contains(document.activeElement);
+    viewEl.hidden = true;
+    if (hadFocus) formatBtn.focus();
+  }
+
+  async function openView() {
+    const code = editor.getValue();
+    const token = ++viewToken;
+    viewCode.textContent = "";
+    viewNote.textContent = "Formatting…";
+    viewEl.hidden = false;
+    closeBtn.focus();
+    try {
+      const pretty = await formatCode(code);
+      if (token !== viewToken) return;
+      highlightCode(viewCode, pretty);
+      viewNote.textContent = `Formatted copy for reading only. Your code is unchanged and still scores ${byteLength(code)} bytes.`;
+    } catch (error) {
+      if (token !== viewToken) return;
+      viewCode.textContent = "";
+      viewNote.textContent = `Couldn't format this code: ${error.message}`;
+    }
+  }
+
+  const toggleView = () => (viewEl.hidden ? openView() : closeView());
+  formatBtn.addEventListener("click", toggleView);
+  closeBtn.addEventListener("click", closeView);
+  // On the document, not the editor: opening the view moves focus to Close, and the same keys should close it.
+  // (e.code, because Option+F on a Mac types a different character.)
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !viewEl.hidden) {
+      closeView();
+    } else if (e.code === "KeyF" && e.shiftKey && e.altKey && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      toggleView();
+    }
+  });
 
   // --- Test cases -----------------------------------------------------------
   const casesEl = document.getElementById("cases");

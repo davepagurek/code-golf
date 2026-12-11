@@ -30,11 +30,19 @@
     <section id="problem"></section>
 
     <section id="editor-pane">
-      <textarea id="code" aria-label="Your solution"></textarea>
+      <div id="editor-wrap">
+        <textarea id="code" aria-label="Your solution"></textarea>
+        <!-- A read-only formatted copy of the code, laid over the editor until it is closed. -->
+        <section id="format-view" aria-label="Formatted view" hidden>
+          <p><button id="format-close" type="button">Close</button> <span id="format-note"></span></p>
+          <pre><code id="format-code"></code></pre>
+        </section>
+      </div>
       <p><span id="bytes">0 bytes</span> <span id="limit-note" class="over" hidden></span> <span id="save-status"></span></p>
       <p>
         <button id="run" type="button" title="Run all tests (Ctrl+Enter or ⌘+Enter)">Run</button>
         <button id="submit" type="button" disabled>Submit</button>
+        <button id="format" type="button" title="Show a formatted copy of your code, for reading (Shift+Alt+F). Your code is not changed.">Formatted view</button>
       </p>
       <p id="submit-result"></p>
       <p id="best"></p>

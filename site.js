@@ -10,7 +10,14 @@ export async function api(path, { method = "GET", body, keepalive = false } = {}
       headers: body === undefined ? {} : { "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-    const data = await res.json().catch(() => null);
+    // A body that can't be read as JSON (a cut-off response, an error page) is a failure whatever the status
+    // says. A body that is the JSON `null` is fine: that is what /me returns when nobody is signed in.
+    let data;
+    try {
+      data = await res.json();
+    } catch {
+      return { ok: false, status: res.status, data: { error: "Unexpected response from the server." } };
+    }
     return { ok: res.ok, status: res.status, data };
   } catch {
     return { ok: false, status: 0, data: { error: "Couldn't reach the server." } };
