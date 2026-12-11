@@ -110,6 +110,10 @@ like(header(request('/me', method => 'POST'), 'Allow'), qr/GET/, '405 says what 
   like($loc, qr/response_type=code/, 'asking for a code');
   like($loc, qr/scope=openid%20email%20profile/, 'with the scopes');
   like($loc, qr/hd=usebutter\.com/, 'and the domain hint');
+  {
+    local $cfg->{allowed_emails} = ['friend@gmail.com'];
+    unlike(header(request('/login'), 'Location'), qr/\bhd=/, 'no domain hint when some outside accounts are allowed, so the chooser offers them');
+  }
   my $state = cookie_value($resp, 'golf_state');
   like($state, qr/^[0-9a-f]{32}$/, 'random state in a cookie');
   like($loc, qr/state=\Q$state\E/, 'the same state is sent to Google');

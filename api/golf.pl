@@ -341,9 +341,11 @@ sub h_login {
     [response_type => 'code'],
     [scope => 'openid email profile'],
     [state => $state],
-    [hd => $cfg->{allowed_domain}],
     [prompt => 'select_account'],
   );
+  # hd narrows Google's account chooser to one Workspace domain. That is only a convenience (the real check is
+  # in check_claims), but it would hide the exempted accounts, so it is left out when there are any.
+  push @params, [hd => $cfg->{allowed_domain}] unless @{ $cfg->{allowed_emails} || [] };
   my $url = $cfg->{auth_url} . '?' . join('&', map { "$_->[0]=" . url_encode($_->[1]) } @params);
   return redirect($url, set_cookie('golf_state', $state, 600, api_path($cfg)));
 }
