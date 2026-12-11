@@ -48,6 +48,53 @@ export function highlightCode(code, text) {
   CodeMirror.runMode(text, "javascript", code);
 }
 
+// --- Formatting ---------------------------------------------------------------
+// Prettier is about 590 KB, so it is only fetched the first time someone clicks Format. jsDelivr is used because
+// cdnjs doesn't carry Prettier's plugins. Pinned to one version, with integrity hashes.
+const PRETTIER = [
+  ["https://cdn.jsdelivr.net/npm/prettier@3.3.3/standalone.js", "sha384-92h6ALm8/lHpNGn6MfGlgZ+I8c/4yn/nSN8dV9ZmDxqbP9L93gk/Jj2i0LtV+AVd"],
+  ["https://cdn.jsdelivr.net/npm/prettier@3.3.3/plugins/babel.js", "sha384-LVGbDV/P7cLtPieWR5eaG37eUXcUZWd+WiDayBt6n6/teTUJlQngL9TYCOVT3ZRj"],
+  ["https://cdn.jsdelivr.net/npm/prettier@3.3.3/plugins/estree.js", "sha384-mNSKm0X7oH5iPYdbWeG0lmp0/RQ9VlHbsLaVbkkCPFep276FSXr8YrErabQmjcIJ"],
+];
+let prettierLoaded = null;
+
+function loadPrettier() {
+  if (!prettierLoaded) {
+    prettierLoaded = Promise.all(
+      PRETTIER.map(
+        ([src, integrity]) =>
+          new Promise((resolve, reject) => {
+            const script = document.createElement("script");
+            script.src = src;
+            script.integrity = integrity;
+            script.crossOrigin = "anonymous";
+            script.onload = resolve;
+            script.onerror = () => reject(new Error("couldn't load the formatter"));
+            document.head.append(script);
+          }),
+      ),
+    ).catch((error) => {
+      prettierLoaded = null; // let the next click try again
+      throw error;
+    });
+  }
+  return prettierLoaded;
+}
+
+// A submission is an expression (`s=>...`), so it goes through Prettier's expression-only parser
+// (pinned version, so relying on that parser is safe). Comments stay where the author put them.
+// -> the formatted source, or throws an Error whose message is one short line
+export async function formatCode(code) {
+  if (!code.trim()) throw new Error("there is nothing to format");
+  await loadPrettier();
+  try {
+    const out = await prettier.format(code, { parser: "__js_expression", plugins: [prettierPlugins.babel, prettierPlugins.estree], printWidth: 72 });
+    return out.replace(/\s+$/, "");
+  } catch (error) {
+    throw new Error(String(error.message || error).split("\n")[0]);
+  }
+}
+
 // problem = { title, statement } where statement is Markdown from the repo (not user input).
 export function renderProblem(container, problem) {
   const body = element("div");
@@ -58,16 +105,19 @@ export function renderProblem(container, problem) {
   container.replaceChildren(element("h1", problem.title), body);
 }
 
-// board = the leaderboard endpoint's response. Entries that carry `code` get a collapsed
-// "Code" cell (unless showCode is false); if `rerun` is given, each also gets a button that
-// calls rerun(code, resultElement, button).
+// board = the leaderboard endpoint's response. Entries that carry `code` get a Show/Hide button in a
+// "Code" column (unless showCode is false); it opens the code in a full-width row directly below the
+// entry, where long one-liners wrap. If `rerun` is given, that row also gets a Re-run button that calls
+// rerun(code, resultElement, button).
 export function renderLeaderboard(container, board, { rerun, showCode = true } = {}) {
   if (!board.entries.length) {
     container.replaceChildren(element("p", "No submissions yet."));
     return;
   }
   const withCode = showCode && board.entries.some((entry) => entry.code !== undefined);
+  const columns = withCode ? 5 : 4;
   const table = element("table");
+  table.className = "leaderboard";
   const head = element("tr");
   for (const label of ["#", "Name", "Bytes", "Submitted", ...(withCode ? ["Code"] : [])]) head.append(element("th", label));
   const thead = element("thead");
@@ -75,37 +125,99 @@ export function renderLeaderboard(container, board, { rerun, showCode = true } =
   table.append(thead);
 
   const tbody = element("tbody");
-  for (const entry of board.entries) {
+  board.entries.forEach((entry, i) => {
     const row = element("tr");
+    row.className = "entry";
     row.append(
       element("td", String(entry.rank)),
       element("td", entry.mine ? `${entry.name} (you)` : entry.name),
       element("td", String(entry.bytes)),
       element("td", formatTime(entry.submitted_at)),
     );
+    const codeRow = element("tr");
     if (withCode) {
       const cell = element("td");
       if (entry.code !== undefined) {
-        const details = element("details");
+        const toggle = element("button", "Show");
+        toggle.type = "button";
+        toggle.className = "code-toggle";
+        toggle.setAttribute("aria-expanded", "false");
+        toggle.setAttribute("aria-controls", `code-row-${i}`);
+        cell.append(toggle);
+
+        codeRow.id = `code-row-${i}`;
+        codeRow.className = "code-row";
+        codeRow.hidden = true;
+        const codeCell = element("td");
+        codeCell.colSpan = columns;
         const pre = element("pre");
         const code = element("code");
         highlightCode(code, entry.code);
         pre.append(code);
-        details.append(element("summary", "Show"), pre);
+        codeCell.append(pre);
+
+        // Format swaps the block between the code as submitted and a prettified copy (display only).
+        const format = element("button", "Format");
+        format.type = "button";
+        const note = element("p");
+        note.hidden = true;
+        note.setAttribute("role", "status");
+        let formatted = null;
+        let showingFormatted = false;
+        format.addEventListener("click", async () => {
+          if (showingFormatted) {
+            highlightCode(code, entry.code);
+            showingFormatted = false;
+            format.textContent = "Format";
+            note.hidden = true;
+            return;
+          }
+          if (formatted === null) {
+            format.disabled = true;
+            format.textContent = "Formatting…";
+            try {
+              formatted = await formatCode(entry.code);
+            } catch (error) {
+              format.textContent = "Format";
+              format.disabled = false;
+              note.textContent = `Couldn't format this code: ${error.message}`;
+              note.hidden = false;
+              return;
+            }
+            format.disabled = false;
+          }
+          highlightCode(code, formatted);
+          showingFormatted = true;
+          format.textContent = "Original";
+          note.textContent = `Formatted preview, for reading only. The score counts the original ${entry.bytes} bytes.`;
+          note.hidden = false;
+        });
+        const actions = element("p");
+        actions.className = "actions";
+        actions.append(format);
         if (rerun) {
           const button = element("button", "Re-run");
           button.type = "button";
           const result = element("span");
           result.className = "result";
           button.addEventListener("click", () => rerun(entry.code, result, button));
-          details.append(button, " ", result);
+          actions.append(" ", button, " ", result);
         }
-        cell.append(details);
+        codeCell.append(actions, note);
+        codeRow.append(codeCell);
+
+        toggle.addEventListener("click", () => {
+          const open = codeRow.hidden;
+          codeRow.hidden = !open;
+          toggle.textContent = open ? "Hide" : "Show";
+          toggle.setAttribute("aria-expanded", String(open));
+        });
       }
       row.append(cell);
     }
     tbody.append(row);
-  }
+    if (codeRow.id) tbody.append(codeRow);
+  });
   table.append(tbody);
   const parts = [table];
   if (board.total > board.entries.length) parts.push(element("p", `Showing the top ${board.entries.length} of ${board.total}.`));

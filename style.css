@@ -67,6 +67,17 @@ pre { overflow-x: auto; }
 #cases button[aria-pressed="true"] { outline: 2px solid #000; }
 
 table { border-collapse: collapse; }
+.leaderboard { width: 100%; }
+
+/* A solution opened under its leaderboard row: full width, and wrapped, even when it's one long unbroken line. */
+.code-row td { padding: 0 0 1rem; }
+.code-row p { margin: 0 0 0.5rem; }
+.code-row pre {
+  margin: 0 0 0.5rem;
+  overflow-x: visible;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 th, td { text-align: left; padding: 0.25rem 1rem 0.25rem 0; vertical-align: top; }
 
 label { display: block; }
