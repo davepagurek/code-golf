@@ -70,6 +70,7 @@ function setUpGame({ week, open, problem, entry }) {
     mode: "javascript",
     matchBrackets: true,
     autoCloseBrackets: true,
+    lineWrapping: true,
     viewportMargin: Infinity,
     indentUnit: 2,
   });
