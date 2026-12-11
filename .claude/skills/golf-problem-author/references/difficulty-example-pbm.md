@@ -2,7 +2,7 @@
 
 Aim for problems about this hard: a real format or encoding with several small rules
 (parsing, padding, bit order) that interact, specified precisely enough that every
-case has exactly one answer. A reference solution should take roughly 50 lines
+case has exactly one answer. A reference solution should take roughly 25 lines
 un-golfed, and a golfed answer should be a puzzle, not a one-liner.
 
 ---

@@ -1,0 +1,22 @@
+{"cases":[
+{"input":["the quick brown fox",9],"output":["the quick","brown fox"]},
+{"input":["the quick brown fox",8],"output":["the","quick","brown","fox"]},
+{"input":["the quick brown fox",30],"output":["the quick brown fox"]},
+{"input":["a b c d e",3],"output":["a b","c d","e"]},
+{"input":["unbelievable",12],"output":["unbelievable"]},
+{"input":["",5],"output":[]},
+{"input":["",1],"output":[]},
+{"input":["a",1],"output":["a"]},
+{"input":["a b",3],"output":["a b"]},
+{"input":["ab cd ef",5],"output":["ab cd","ef"]},
+{"input":["ab cd ef",4],"output":["ab","cd","ef"]},
+{"input":["I am a cat",4],"output":["I am","a","cat"]},
+{"input":["naïve 日本語 re-use it's end.",10],"output":["naïve 日本語","re-use","it's end."]},
+{"input":["cat over the brown dogs x1",5],"output":["cat","over","the","brown","dogs","x1"]},
+{"input":["code it's I wonderful code it's jumped a I x1",15],"output":["code it's I","wonderful code","it's jumped a I","x1"]},
+{"input":["wonderful x1 x1 a golf cat end. 日本語 wonderful cat jumped over jumped I jumped I",15],"output":["wonderful x1 x1","a golf cat end.","日本語 wonderful","cat jumped over","jumped I jumped","I"]},
+{"input":["golf lazy re-use code golf a x1 I jumped the extraordinary brown a lazy end. the the dogs x1 lazy cat 日本語 lazy end. quick",18],"output":["golf lazy re-use","code golf a x1 I","jumped the","extraordinary","brown a lazy end.","the the dogs x1","lazy cat 日本語 lazy","end. quick"]},
+{"input":["re-use end. dogs over brown dogs the it's 日本語 dogs naïve quick it's wonderful brown I wonderful over cat jumped over brown dogs extraordinary the dogs jumped x1 cat brown",34],"output":["re-use end. dogs over brown dogs","the it's 日本語 dogs naïve quick it's","wonderful brown I wonderful over","cat jumped over brown dogs","extraordinary the dogs jumped x1","cat brown"]},
+{"input":["it's re-use naïve dogs dogs x1 golf a re-use I dogs wonderful re-use code quick golf cat jumped end. quick",9],"output":["it's","re-use","naïve","dogs dogs","x1 golf a","re-use I","dogs","wonderful","re-use","code","quick","golf cat","jumped","end.","quick"]},
+{"input":["golf jumped quick quick extraordinary cat extraordinary wonderful re-use naïve lazy 日本語",14],"output":["golf jumped","quick quick","extraordinary","cat","extraordinary","wonderful","re-use naïve","lazy 日本語"]}
+]}
