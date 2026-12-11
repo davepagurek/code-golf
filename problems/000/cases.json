@@ -2,123 +2,123 @@
  "cases": [
   {
    "input": [
-    "1"
+    ""
    ],
-   "output": "⠁"
+   "output": ""
   },
   {
    "input": [
-    "0"
+    "a"
    ],
-   "output": "⠀"
+   "output": "1a"
   },
   {
    "input": [
-    "10\n10\n10\n10"
+    "aa"
    ],
-   "output": "⡇"
+   "output": "2a"
   },
   {
    "input": [
-    "01\n01\n01\n01"
+    "ab"
    ],
-   "output": "⢸"
+   "output": "1a1b"
   },
   {
    "input": [
-    "11\n11\n11\n11"
+    "aaabcc"
    ],
-   "output": "⣿"
+   "output": "3a1b2c"
   },
   {
    "input": [
-    "101"
+    "abab"
    ],
-   "output": "⠁⠁"
+   "output": "1a1b1a1b"
   },
   {
    "input": [
-    "1\n1\n1\n1\n1\n1\n1\n1\n1"
+    "aabbaabb"
    ],
-   "output": "⡇\n⡇\n⠁"
+   "output": "2a2b2a2b"
   },
   {
    "input": [
-    "011111\n011110\n011100\n011000\n010000"
+    "aaaaaaaaa"
    ],
-   "output": "⢸⡿⠋\n⠈⠀⠀"
+   "output": "9a"
   },
   {
    "input": [
-    "0000\n0000\n0000\n0000\n0000\n0000\n0000\n0000"
+    "aaaaaaaaaa"
    ],
-   "output": "⠀⠀\n⠀⠀"
+   "output": "10a"
   },
   {
    "input": [
-    "01010101\n10101010\n01010101\n10101010\n01010101\n10101010\n01010101\n10101010"
+    "zzzzzzzzzzzz"
    ],
-   "output": "⡪⡪⡪⡪\n⡪⡪⡪⡪"
+   "output": "12z"
   },
   {
    "input": [
-    "01010\n10101\n01010"
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
    ],
-   "output": "⠪⠪⠂"
+   "output": "100a"
   },
   {
    "input": [
-    "00000001\n00000000\n00000000\n00000000\n10000000"
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab"
    ],
-   "output": "⠀⠀⠀⠈\n⠁⠀⠀⠀"
+   "output": "99a1b"
   },
   {
    "input": [
-    "1000101\n1011111\n0101110\n1111111\n1001011"
+    "baaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
    ],
-   "output": "⣣⣲⣷⡃\n⠁⠈⠈⠁"
+   "output": "1b101a"
   },
   {
    "input": [
-    "11\n10\n10\n10"
+    "abcdefghijklmnopqrstuvwxyz"
    ],
-   "output": "⡏"
+   "output": "1a1b1c1d1e1f1g1h1i1j1k1l1m1n1o1p1q1r1s1t1u1v1w1x1y1z"
   },
   {
    "input": [
-    "0110000000\n1100001001\n0111011010\n0000011010"
+    "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz"
    ],
-   "output": "⠺⠥⢠⡆⡔"
+   "output": "1a1b1c1d1e1f1g1h1i1j1k1l1m1n1o1p1q1r1s1t1u1v1w1x1y1z1a1b1c1d1e1f1g1h1i1j1k1l1m1n1o1p1q1r1s1t1u1v1w1x1y1z"
   },
   {
    "input": [
-    "101101100\n101000000\n000010110\n010101101\n100000101\n001010111\n001010101\n101010011\n011011100\n101100001\n001010001"
+    "ttttddjj"
    ],
-   "output": "⢃⢋⢌⡥⡀\n⡁⡆⡆⢗⡇\n⠊⠗⠍⠁⠆"
+   "output": "4t2d2j"
   },
   {
    "input": [
-    "0111111111110100\n1111011100111011\n0010011111111001\n1010010000011100\n1000111110111111\n1100111100111011\n1111111111001111\n1101111111111011"
+    "pppeeeewwweeeppppi"
    ],
-   "output": "⡚⡟⢹⠿⠭⢿⣎⠲\n⣷⢤⣿⣿⣥⣛⡯⣿"
+   "output": "3p4e3w3e4p1i"
   },
   {
    "input": [
-    "101\n000\n100\n101\n010\n101\n010\n111\n010\n011\n100\n100"
+    "pmmmmmmmmggggggggggiiiiiiiiibbbvvvvvvvvrrrrttttttttttt"
    ],
-   "output": "⡅⡁\n⣪⡂\n⡜⠂"
+   "output": "1p8m10g9i3b8v4r11t"
   },
   {
    "input": [
-    "0000100100000\n0000000000000\n0100000101011\n0000000100000\n0001000001000\n1110000000110"
+    "mmmmmmmmmmqqqqqqqqqiiiyyyyyyyuuuuuuuuuuuaaaaaaaaaannnnnnnnnnnnffwwwwwwwwwwwyoooooooooopppp"
    ],
-   "output": "⠠⠀⠁⢨⠠⠠⠄\n⠒⠊⠀⠀⠈⠒⠀"
+   "output": "10m9q3i7y11u10a12n2f11w1y10o4p"
   },
   {
    "input": [
-    "10010011000010011010\n10010001000111111101\n00000101000110101101\n00101011001001111000\n11010000100010011011\n10000011000100011111\n01010111011100000101\n01100010001000101011\n01101100100101011000\n01110101101101001110\n01010111100100011001\n00011100010111001011"
+    "vvvcrrrrrrrrvvsssssssssskkkkkkiiaaafffffffkkgggggrhhhhhgrrrrrrrrrbbbuuuufffggggggggcccc"
    ],
-   "output": "⠃⡘⡠⣹⠀⡰⢗⣞⡷⠱\n⢫⡨⠠⡶⠡⡴⠁⡘⡳⣻\n⠸⢳⣹⠴⢇⢺⣘⠨⡗⣢"
+   "output": "3v1c8r2v10s6k2i3a7f2k5g1r5h1g9r3b4u3f8g4c"
   }
  ]
 }
