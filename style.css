@@ -30,6 +30,19 @@ pre { overflow-x: auto; }
   .columns { grid-template-columns: 1fr; }
 }
 
+/* Side by side, each pane scrolls on its own, so a long problem can be read with the code still in view. */
+@media (min-width: 50.01rem) {
+  #game {
+    height: calc(100vh - 7rem);
+    height: calc(100dvh - 7rem);
+    min-height: 20rem;
+  }
+  #game > section {
+    overflow-y: auto;
+    scrollbar-gutter: stable;
+  }
+}
+
 .columns > * { min-width: 0; }
 
 .CodeMirror { height: auto; min-height: 10rem; border: 1px solid #000; }
