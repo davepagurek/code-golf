@@ -873,11 +873,14 @@ sub deploy {
       return undef;
     }
     my $ref = "refs/remotes/origin/$branch";
-    git($cfg, $log, '-C', $dir, 'fetch', '--quiet', 'origin', "+refs/heads/$branch:$ref") or return undef;
-    git($cfg, $log, '-C', $dir, 'reset', '--hard', '--quiet', $ref) or return undef;
+    # deploy_dir comes from our own config, so tell git it is safe even when another user owns it
+    # (git 2.35.2+ refuses otherwise, and only reads this setting from global or command-line config).
+    my @in_repo = ('-c', "safe.directory=$dir", '-C', $dir);
+    git($cfg, $log, @in_repo, 'fetch', '--quiet', 'origin', "+refs/heads/$branch:$ref") or return undef;
+    git($cfg, $log, @in_repo, 'reset', '--hard', '--quiet', $ref) or return undef;
     my $sha = do {
       local $ENV{HOME} = $cfg->{data_dir};
-      open(my $fh, '-|', $cfg->{git}, '-C', $dir, 'rev-parse', '--short', 'HEAD') or return undef;
+      open(my $fh, '-|', $cfg->{git}, @in_repo, 'rev-parse', '--short', 'HEAD') or return undef;
       my $line = <$fh>;
       close $fh;
       defined $line ? $line =~ s/\s+\z//r : undef;

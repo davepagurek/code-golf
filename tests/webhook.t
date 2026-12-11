@@ -161,8 +161,23 @@ my $v3;
   is(hook(payload => { ref => 'refs/heads/main' })->{status}, 200, 'a push with no "after" still deploys');
 }
 
+# --- git is told the checkout is safe, whoever owns it -----------------------------------------------------
+{
+  my $spy = "$t/git-spy";
+  write_file($spy, "#!/bin/sh\nprintf '%s\\n' \"\$*\" >> $t/git-calls\nexec git \"\$@\"\n");
+  chmod 0755, $spy;
+  write_file("$seed/index.html", "version 3b\n");
+  release('v3b');
+  is(hook(cfg => { %$cfg, git => $spy })->{status}, 200, 'a deploy through a wrapper around git works');
+  my @calls = split /\n/, (read_file("$t/git-calls") || '');
+  ok(@calls >= 3, 'the wrapper saw fetch, reset and rev-parse');
+  is(scalar(grep { /\A-c safe\.directory=\Q$site\E -C \Q$site\E / } @calls), scalar(@calls),
+    'every git call carries -c safe.directory=<deploy_dir>, so a repo owned by another user is not refused');
+}
+
 # --- failures ---------------------------------------------------------------------------------------------
 {
+  my ($head_then, $index_then) = ($site_head->(), read_file("$site/index.html"));
   git('-C', $site, 'remote', 'set-url', 'origin', "$t/does-not-exist.git");
   write_file("$seed/index.html", "version 4\n");
   release('v4');
@@ -172,8 +187,8 @@ my $v3;
   is(body($bad)->{error}, 'deploy failed', '...with a generic message');
   unlike($bad->{body}, qr/does-not-exist|fatal|repository/i, '...that does not leak what git said');
   like(log_text(), qr/does-not-exist|fatal|not appear to be a git repository/i, 'the details are in deploy.log');
-  is($site_head->(), $v3, 'the site is left where it was');
-  is(read_file("$site/index.html"), "version 3\n", '...with its files intact');
+  is($site_head->(), $head_then, 'the site is left where it was');
+  is(read_file("$site/index.html"), $index_then, '...with its files intact');
   git('-C', $site, 'remote', 'set-url', 'origin', $origin);
   is(hook()->{status}, 200, 'and the next push after the problem is fixed deploys');
   is(read_file("$site/index.html"), "version 4\n", '...v4');
