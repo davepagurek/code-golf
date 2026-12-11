@@ -7,7 +7,7 @@ use warnings;
 package Golf;
 
 use feature 'fc';
-use Digest::SHA qw(sha1_hex);
+use Digest::SHA qw(hmac_sha256_hex sha1_hex);
 use Encode ();
 use Fcntl qw(:flock);
 use File::Basename qw(dirname);
@@ -16,7 +16,7 @@ use File::Spec;
 use HTTP::Tiny;
 use JSON::PP ();
 use MIME::Base64 qw(decode_base64);
-use POSIX qw(floor mktime tzset);
+use POSIX qw(_exit floor mktime tzset);
 use Time::Local qw(timegm);
 
 my $ROOT = dirname(dirname(File::Spec->rel2abs(__FILE__)));
@@ -39,6 +39,11 @@ sub load_config {
   }
   $cfg->{allowed_emails} = [ map { lc } @{ $cfg->{allowed_emails} || [] } ];
   $cfg->{base_path} = '/codegolf/' unless defined $cfg->{base_path};
+  $cfg->{deploy_branch} = 'main' unless defined $cfg->{deploy_branch};
+  $cfg->{git} = 'git' unless defined $cfg->{git};
+  $cfg->{git_timeout} = 120 unless defined $cfg->{git_timeout};
+  $cfg->{deploy_dir} = $ROOT unless defined $cfg->{deploy_dir};
+  $cfg->{deploy_dir} = "$ROOT/$cfg->{deploy_dir}" unless $cfg->{deploy_dir} =~ m{^/};
   return $cfg;
 }
 
@@ -503,6 +508,15 @@ sub require_session {
   return $session ? ($session) : (undef, json_resp(401, { error => 'not signed in' }));
 }
 
+# The raw body of a request: from $req->{body} if the caller supplied one (tests), else read from the
+# CGI's STDIN using Content-Length, refusing before reading if it is over $max.
+# -> ($body) or (undef, $reason)
+sub raw_body {
+  my ($req, $max) = @_;
+  return length($req->{body}) > $max ? (undef, 'too large') : ($req->{body}) if defined $req->{body};
+  return read_body($req->{body_fh} || \*STDIN, $req->{content_length}, $max);
+}
+
 # A JSON object from a POST body. The Content-Type check doubles as CSRF protection: a cross-site
 # form cannot send application/json, and a cross-site fetch() that does is stopped by the CORS preflight.
 # -> ($data) or (undef, $error_response)
@@ -510,14 +524,7 @@ sub json_body {
   my ($cfg, $req) = @_;
   return (undef, json_resp(400, { error => 'expected application/json' }))
     unless ($req->{content_type} || '') =~ m{^application/json\s*(?:;|$)}i;
-  my $max = 6 * $cfg->{max_code_bytes} + 1024;   # JSON escaping can make code up to 6x longer
-  my ($raw, $why);
-  if (defined $req->{body}) {
-    $raw = $req->{body};
-    ($raw, $why) = (undef, 'too large') if length($raw) > $max;
-  } else {
-    ($raw, $why) = read_body($req->{body_fh} || \*STDIN, $req->{content_length}, $max);
-  }
+  my ($raw, $why) = raw_body($req, 6 * $cfg->{max_code_bytes} + 1024);   # JSON escaping can make code up to 6x longer
   return (undef, json_resp($why eq 'too large' ? 413 : 400, { error => $why })) unless defined $raw;
   my $data = eval { $JSON->decode($raw) };
   return (undef, json_resp(400, { error => 'invalid JSON' })) unless ref $data eq 'HASH';
@@ -811,6 +818,102 @@ sub h_account_delete {
   return json_resp(200, { deleted => JSON::PP::true }, clear_cookie('golf_session', $cfg->{base_path}));
 }
 
+# --- Deploy webhook -----------------------------------------------------------
+# GitHub calls this on every push. A request is trusted only if its X-Hub-Signature-256 is the HMAC-SHA256
+# of the raw body under webhook_secret. A push to deploy_branch makes the checkout at deploy_dir match
+# origin; anything else is acknowledged and ignored. Whoever holds the secret can replace this site's code.
+
+my $MAX_WEBHOOK_BODY = 10 * 1024 * 1024;
+
+# Runs git with its output going to $log. -> true if it exited 0 (false if it failed or timed out)
+sub git {
+  my ($cfg, $log, @args) = @_;
+  my $pid = fork();
+  die "cannot fork: $!\n" unless defined $pid;
+  if (!$pid) {
+    open(STDIN, '<', '/dev/null');
+    open(STDOUT, '>&', $log);
+    open(STDERR, '>&', $log);
+    $ENV{HOME} = $cfg->{data_dir};   # don't read the web user's own git config
+    $ENV{GIT_TERMINAL_PROMPT} = '0';
+    delete @ENV{qw(GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE)};
+    exec($cfg->{git}, @args) or do { print STDERR "cannot run $cfg->{git}: $!\n"; _exit(127) };
+  }
+  my $finished = eval {
+    local $SIG{ALRM} = sub { die "timeout\n" };
+    alarm $cfg->{git_timeout};
+    waitpid($pid, 0);
+    alarm 0;
+    1;
+  };
+  if (!$finished) {
+    kill 'TERM', $pid;
+    waitpid($pid, 0);
+    print $log "git " . join(' ', @args[0 .. 2]) . " timed out after $cfg->{git_timeout}s\n";
+    return 0;
+  }
+  return $? == 0;
+}
+
+# Makes the checkout match origin/<deploy_branch>. One deploy at a time. Everything git says goes to
+# data/deploy.log, never to the HTTP response. -> short commit id, or undef on failure
+sub deploy {
+  my ($cfg, $note) = @_;
+  my $branch = $cfg->{deploy_branch};
+  ensure_dir($cfg->{data_dir});
+  return with_lock("$cfg->{data_dir}/deploy.lock", sub {
+    open(my $log, '>>', "$cfg->{data_dir}/deploy.log") or die "cannot write deploy.log: $!\n";
+    select((select($log), $| = 1)[0]);
+    print $log '[' . gmtime(time) . " UTC] deploying $note\n";
+    my $dir = $cfg->{deploy_dir};
+    if (!-d "$dir/.git") {
+      print $log "$dir is not a git checkout; refusing to touch it\n";
+      return undef;
+    }
+    my $ref = "refs/remotes/origin/$branch";
+    git($cfg, $log, '-C', $dir, 'fetch', '--quiet', 'origin', "+refs/heads/$branch:$ref") or return undef;
+    git($cfg, $log, '-C', $dir, 'reset', '--hard', '--quiet', $ref) or return undef;
+    my $sha = do {
+      local $ENV{HOME} = $cfg->{data_dir};
+      open(my $fh, '-|', $cfg->{git}, '-C', $dir, 'rev-parse', '--short', 'HEAD') or return undef;
+      my $line = <$fh>;
+      close $fh;
+      defined $line ? $line =~ s/\s+\z//r : undef;
+    };
+    print $log "deployed " . (defined $sha ? $sha : '?') . "\n";
+    return $sha;
+  });
+}
+
+sub h_webhook {
+  my ($cfg, $req) = @_;
+  my $secret = $cfg->{webhook_secret};
+  return json_resp(404, { error => 'not found' }) unless defined $secret && length $secret;
+
+  if ($cfg->{deploy_branch} !~ m{\A\w[\w./-]*\z} || $cfg->{deploy_branch} =~ /\.\./) {
+    warn "golf.pl: deploy_branch '$cfg->{deploy_branch}' is not a plain branch name\n";
+    return json_resp(500, { error => 'server misconfigured' });
+  }
+  my ($raw, $why) = raw_body($req, $MAX_WEBHOOK_BODY);
+  return json_resp($why eq 'too large' ? 413 : 400, { error => $why }) unless defined $raw;
+  my $given = $req->{headers}{'x-hub-signature-256'};
+  return json_resp(400, { error => 'bad signature' })
+    unless defined $given && safe_eq($given, 'sha256=' . hmac_sha256_hex($raw, $secret));
+
+  my $event = $req->{headers}{'x-github-event'} || '';
+  return json_resp(200, { ok => JSON::PP::true, message => 'pong' }) if $event eq 'ping';
+  return json_resp(200, { ignored => 'event' }) unless $event eq 'push';
+  my $push = eval { $JSON->decode($raw) };
+  return json_resp(400, { error => 'send the payload as application/json' }) unless ref $push eq 'HASH';
+  return json_resp(200, { ignored => 'branch' })
+    unless defined $push->{ref} && $push->{ref} eq "refs/heads/$cfg->{deploy_branch}" && !is_true($push->{deleted});
+
+  my $after = defined $push->{after} && $push->{after} =~ /\A[0-9a-f]{40}\z/ ? substr($push->{after}, 0, 10) : 'unknown commit';
+  my $sha = deploy($cfg, "push $after to $cfg->{deploy_branch}");
+  return json_resp(500, { error => 'deploy failed' }) unless defined $sha;
+  return json_resp(200, { deployed => $sha });
+}
+
 # --- Routing ------------------------------------------------------------------
 
 my %ROUTES = (
@@ -827,9 +930,11 @@ my %ROUTES = (
   archive => { GET => \&h_archive },
   account => { GET => \&h_account, POST => \&h_account_set },
   'account/delete' => { POST => \&h_account_delete },
+  webhook => { POST => \&h_webhook },
 );
 
-# $req: { method, path, query => {}, cookies => {}, content_type, content_length, body_fh | body }  ->  response hashref
+# $req: { method, path, query => {}, cookies => {}, headers => { lowercase-name => value }, content_type,
+#         content_length, body_fh | body }  ->  response hashref
 sub handle {
   my ($cfg, $req) = @_;
   (my $name = $req->{path}) =~ s{^/}{};
@@ -853,6 +958,7 @@ sub run {
     path => defined $ENV{PATH_INFO} ? $ENV{PATH_INFO} : '',
     query => parse_query($ENV{QUERY_STRING}),
     cookies => parse_cookies($ENV{HTTP_COOKIE}),
+    headers => { map { (my $name = lc substr($_, 5)) =~ tr/_/-/; ($name => $ENV{$_}) } grep { /^HTTP_/ } keys %ENV },
     content_type => $ENV{CONTENT_TYPE},
     content_length => $ENV{CONTENT_LENGTH},
     body_fh => \*STDIN,

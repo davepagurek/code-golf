@@ -6,6 +6,8 @@
   "token_url": "https://oauth2.googleapis.com/token",
   "allowed_domain": "usebutter.com",
   "allowed_emails": [],
+  "webhook_secret": "",
+  "deploy_branch": "main",
   "base_path": "/codegolf/",
   "timezone": "America/Toronto",
   "epoch_monday": "2026-12-07",
