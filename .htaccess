@@ -4,8 +4,8 @@ DirectoryIndex index.html
 # Browsers refuse module scripts/workers served with the wrong MIME type.
 AddType text/javascript .mjs
 
-# Never serve config, scripts or notes, even if one lands in a public dir.
-<FilesMatch "^(config.*\.json|.*\.(md|sh|pl))$">
+# Never serve config, shell scripts or notes, even if one lands in a public dir.
+<FilesMatch "^(config.*\.json|.*\.(md|sh))$">
   Require all denied
 </FilesMatch>
 
@@ -19,5 +19,5 @@ AddType text/javascript .mjs
   RewriteRule (^|/)\. - [F,L]
 
   # /codegolf/api/<endpoint> -> the single CGI, endpoint in PATH_INFO.
-  RewriteRule ^api/(?!golf\.cgi)(.+)$ api/golf.cgi/$1 [L,QSA]
+  RewriteRule ^api/(?!golf\.pl)(.+)$ api/golf.pl/$1 [L,QSA]
 </IfModule>

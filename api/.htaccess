@@ -1,4 +1,4 @@
 Options +ExecCGI
-<Files "golf.cgi">
+<Files "golf.pl">
   SetHandler cgi-script
 </Files>
