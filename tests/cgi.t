@@ -199,7 +199,7 @@ my $session_cookie;
 {
   my $me = request('/me', cookies => { golf_session => $session_cookie });
   is($me->{status}, 200, '/me with a session');
-  is_deeply($json->decode($me->{body}), { name => 'Ada Lovelace', email => 'ada@usebutter.com' }, 'returns name and email');
+  is_deeply($json->decode($me->{body}), { name => 'Ada Lovelace', email => 'ada@usebutter.com', handle => undef, display_name => 'Ada Lovelace' }, 'returns name, email and the public display name');
   is(request('/me')->{body}, 'null', '/me without a cookie is null');
   is(request('/me', cookies => { golf_session => 'f' x 64 })->{body}, 'null', '/me with an unknown token is null');
   for my $bad ('../../config', "$session_cookie/../x", uc($session_cookie), substr($session_cookie, 0, 63), '') {
@@ -209,7 +209,7 @@ my $session_cookie;
   stub_claims(good_claims(email => 'Grace@UseButter.com', name => "Grace\x01 Hopper"));
   my $grace = cookie_value(sign_in(), 'golf_session');
   my $me2 = $json->decode(request('/me', cookies => { golf_session => $grace })->{body});
-  is_deeply($me2, { name => 'Grace Hopper', email => 'grace@usebutter.com' }, 'email lowercased, control chars stripped from name');
+  is_deeply([@$me2{qw(name email display_name)}], ['Grace Hopper', 'grace@usebutter.com', 'Grace Hopper'], 'email lowercased, control chars stripped from name');
   stub_claims(good_claims(email => 'bob@usebutter.com', name => undef));
   my $bob = cookie_value(sign_in(), 'golf_session');
   is(($json->decode(request('/me', cookies => { golf_session => $bob })->{body}))->{name}, 'bob', 'name falls back to the email prefix');

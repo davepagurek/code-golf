@@ -6,6 +6,10 @@ use warnings;
 
 package Golf;
 
+use feature 'fc';
+use Digest::SHA qw(sha1_hex);
+use Encode ();
+use Fcntl qw(:flock);
 use File::Basename qw(dirname);
 use File::Path qw(make_path);
 use File::Spec;
@@ -19,8 +23,8 @@ my $ROOT = dirname(dirname(File::Spec->rel2abs(__FILE__)));
 my $JSON = JSON::PP->new->utf8->canonical->allow_nonref;
 
 my %STATUS_TEXT = (
-  200 => 'OK', 302 => 'Found', 400 => 'Bad Request', 403 => 'Forbidden', 404 => 'Not Found',
-  405 => 'Method Not Allowed', 413 => 'Payload Too Large', 500 => 'Internal Server Error',
+  200 => 'OK', 302 => 'Found', 400 => 'Bad Request', 401 => 'Unauthorized', 403 => 'Forbidden', 404 => 'Not Found',
+  405 => 'Method Not Allowed', 409 => 'Conflict', 413 => 'Payload Too Large', 500 => 'Internal Server Error',
   502 => 'Bad Gateway',
 );
 
@@ -75,6 +79,48 @@ sub random_hex {
   close $fh;
   return unpack('H*', $buf);
 }
+
+sub ensure_dir {
+  my ($path) = @_;
+  make_path($path, { mode => 0700 }) unless -d $path;
+  return $path;
+}
+
+# Runs $code while holding an exclusive lock on $path (created if needed). Locks are only used
+# where a file is read, changed and written back, or where a rule spans several files.
+sub with_lock {
+  my ($path, $code) = @_;
+  ensure_dir(dirname($path));
+  open(my $fh, '>>', $path) or die "cannot open lock $path: $!\n";
+  flock($fh, LOCK_EX) or die "cannot lock $path: $!\n";
+  my @result = eval { $code->() };
+  my $err = $@;
+  close $fh;
+  die $err if $err;
+  return wantarray ? @result : $result[0];
+}
+
+sub list_dir {
+  my ($path) = @_;
+  opendir(my $dh, $path) or return ();
+  my @names = grep { !/^\./ } readdir $dh;
+  closedir $dh;
+  return sort @names;
+}
+
+# --- Text rules ---------------------------------------------------------------
+
+# What JavaScript's String.prototype.trim() strips, so the server scores the same bytes the browser did.
+my $JS_SPACE = qr/[\x09-\x0D\x20\xA0\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}]/;
+
+sub js_trim {
+  my ($s) = @_;
+  $s =~ s/\A$JS_SPACE+//;
+  $s =~ s/$JS_SPACE+\z//;
+  return $s;
+}
+
+sub utf8_length { return length Encode::encode('UTF-8', $_[0]) }
 
 # --- Request helpers (the parts of CGI.pm we need) ------------------------------
 
@@ -380,6 +426,8 @@ sub h_callback {
   my ($ok, $user) = check_claims($cfg, $claims);
   return text_resp(403, $user, $clear_state) unless $ok;
 
+  touch_account($cfg, $user);
+  prune_sessions($cfg);
   my $token = create_session($cfg, $user);
   return redirect($cfg->{base_path}, $clear_state,
     set_cookie('golf_session', $token, 86400 * $cfg->{session_days}, $cfg->{base_path}));
@@ -394,25 +442,401 @@ sub h_logout {
 sub h_me {
   my ($cfg, $req) = @_;
   my $session = load_session($cfg, $req);
-  return json_resp(200, $session ? { name => $session->{name}, email => $session->{email} } : undef);
+  return json_resp(200, undef) unless $session;
+  my ($account) = get_account($cfg, $session);
+  return json_resp(200, { email => $account->{email}, name => $account->{google_name},
+    handle => $account->{handle}, display_name => display_name($account) });
+}
+
+# --- Accounts -----------------------------------------------------------------
+# One file per Google account id (sub), named by its hash. email and google_name are refreshed at
+# every login; handle is the user's own choice. The public display name is the handle, else google_name.
+
+sub user_id { return sha1_hex(Encode::encode('UTF-8', $_[0])) }
+sub accounts_lock { return "$_[0]{data_dir}/accounts.lock" }
+sub account_path { return "$_[0]{data_dir}/accounts/$_[1].json" }
+
+sub display_name {
+  my ($account) = @_;
+  return defined $account->{handle} && length $account->{handle} ? $account->{handle} : $account->{google_name};
+}
+
+# Creates or refreshes the account for a user who just logged in. -> user id
+sub touch_account {
+  my ($cfg, $user) = @_;
+  my $uid = user_id($user->{sub});
+  with_lock(accounts_lock($cfg), sub {
+    ensure_dir("$cfg->{data_dir}/accounts");
+    my $account = read_json(account_path($cfg, $uid)) || { created => now($cfg) };
+    @$account{qw(sub email google_name)} = ($user->{sub}, $user->{email}, $user->{name});
+    write_json_atomic(account_path($cfg, $uid), $account);
+  });
+  return $uid;
+}
+
+# The signed-in user's account (made on the spot for a session that predates accounts).
+sub get_account {
+  my ($cfg, $session) = @_;
+  my $uid = user_id($session->{sub});
+  my $account = read_json(account_path($cfg, $uid));
+  if (!$account) {
+    touch_account($cfg, { sub => $session->{sub}, email => $session->{email}, name => $session->{name} });
+    $account = read_json(account_path($cfg, $uid));
+  }
+  return ($account, $uid);
+}
+
+sub prune_sessions {
+  my ($cfg) = @_;
+  my $dir = "$cfg->{data_dir}/sessions";
+  for my $name (list_dir($dir)) {
+    my $session = read_json("$dir/$name");
+    unlink "$dir/$name" if !$session || !$session->{expires} || $session->{expires} <= now($cfg);
+  }
+}
+
+# --- Problems and submissions -------------------------------------------------
+
+sub require_session {
+  my ($cfg, $req) = @_;
+  my $session = load_session($cfg, $req);
+  return $session ? ($session) : (undef, json_resp(401, { error => 'not signed in' }));
+}
+
+# A JSON object from a POST body. The Content-Type check doubles as CSRF protection: a cross-site
+# form cannot send application/json, and a cross-site fetch() that does is stopped by the CORS preflight.
+# -> ($data) or (undef, $error_response)
+sub json_body {
+  my ($cfg, $req) = @_;
+  return (undef, json_resp(400, { error => 'expected application/json' }))
+    unless ($req->{content_type} || '') =~ m{^application/json\s*(?:;|$)}i;
+  my $max = 6 * $cfg->{max_code_bytes} + 1024;   # JSON escaping can make code up to 6x longer
+  my ($raw, $why);
+  if (defined $req->{body}) {
+    $raw = $req->{body};
+    ($raw, $why) = (undef, 'too large') if length($raw) > $max;
+  } else {
+    ($raw, $why) = read_body($req->{body_fh} || \*STDIN, $req->{content_length}, $max);
+  }
+  return (undef, json_resp($why eq 'too large' ? 413 : 400, { error => $why })) unless defined $raw;
+  my $data = eval { $JSON->decode($raw) };
+  return (undef, json_resp(400, { error => 'invalid JSON' })) unless ref $data eq 'HASH';
+  return ($data);
+}
+
+# Validates a week number and returns its state.
+# -> ($week, $state) or (undef, undef, $error_response). Weeks that haven't opened are 404.
+sub resolve_week {
+  my ($cfg, $param) = @_;
+  my $week = parse_week($param);
+  return (undef, undef, json_resp(400, { error => 'bad week' })) unless defined $week;
+  my $state = week_state($cfg, $week, now($cfg));
+  return (undef, undef, json_resp(404, { error => 'no such week' })) if $state eq 'future';
+  return ($week, $state);
+}
+
+sub problem_dir { return sprintf('%s/%03d', $_[0]{problems_dir}, $_[1]) }
+
+# problem.md = optional "---" frontmatter (title, tags) + Markdown statement; cases.json = {"cases":[...]}.
+# -> { title, tags, statement, cases } or undef
+sub load_problem {
+  my ($cfg, $week) = @_;
+  my $dir = problem_dir($cfg, $week);
+  open(my $fh, '<:raw', "$dir/problem.md") or return undef;
+  local $/;
+  my $bytes = <$fh>;
+  close $fh;
+  my $md = eval { Encode::decode('UTF-8', $bytes, Encode::FB_CROAK) };
+  return undef unless defined $md;
+
+  my %meta;
+  if ($md =~ s/\A---\r?\n(.*?)\r?\n---\r?\n//s) {
+    for my $line (split /\r?\n/, $1) {
+      $meta{$1} = $2 if $line =~ /^(\w+):\s*(.*?)\s*$/;
+    }
+  }
+  $md =~ s/\A(?:\r?\n)+//;
+  my @tags = defined $meta{tags} && $meta{tags} =~ /^\[(.*)\]$/ ? grep { length } split(/\s*,\s*/, $1) : ();
+  my $cases = read_json("$dir/cases.json");
+  return undef unless $cases && ref $cases->{cases} eq 'ARRAY';
+  return { title => (length($meta{title} || '') ? $meta{title} : "Week $week"), tags => \@tags, statement => $md, cases => $cases->{cases} };
+}
+
+sub week_dir { return sprintf('%s/submissions/%03d', $_[0]{data_dir}, $_[1]) }
+sub best_path { return week_dir($_[0], $_[1]) . "/$_[2].json" }
+sub draft_path { return week_dir($_[0], $_[1]) . "/$_[2].draft.json" }
+sub lock_path { return week_dir($_[0], $_[1]) . "/$_[2].lock" }
+
+# Every user's best solution for a week, best first (fewest bytes, then earliest).
+# People whose account is gone are left out. -> [{ uid, name, bytes, submitted_at, code }]
+sub week_entries {
+  my ($cfg, $week) = @_;
+  my @entries;
+  for my $file (list_dir(week_dir($cfg, $week))) {
+    next unless $file =~ /^([0-9a-f]{40})\.json$/;
+    my $uid = $1;
+    my $best = read_json(best_path($cfg, $week, $uid)) or next;
+    my $account = read_json(account_path($cfg, $uid)) or next;
+    push @entries, { uid => $uid, name => display_name($account), bytes => 0 + $best->{bytes},
+      submitted_at => 0 + $best->{submitted_at}, code => $best->{code} };
+  }
+  return [ sort { $a->{bytes} <=> $b->{bytes} || $a->{submitted_at} <=> $b->{submitted_at} || $a->{uid} cmp $b->{uid} } @entries ];
+}
+
+sub rank_of {
+  my ($entries, $uid) = @_;
+  for my $i (0 .. $#$entries) {
+    return $i + 1 if $entries->[$i]{uid} eq $uid;
+  }
+  return undef;
+}
+
+sub h_current {
+  my ($cfg, $req) = @_;
+  my $now = now($cfg);
+  my $week = current_week($cfg, $now);
+  my $problem = $week >= 0 ? load_problem($cfg, $week) : undef;
+  return json_resp(200, { week => ($week >= 0 ? $week : undef), title => undef, state => 'none' }) unless $problem;
+  return json_resp(200, {
+    week => $week, title => $problem->{title}, tags => $problem->{tags}, state => week_state($cfg, $week, $now),
+    opens_at => week_event_epoch($cfg, $week, 'open'), closes_at => week_event_epoch($cfg, $week, 'reveal'),
+    max_code_bytes => 0 + $cfg->{max_code_bytes},
+  });
+}
+
+sub h_problem {
+  my ($cfg, $req) = @_;
+  my ($session, $deny) = require_session($cfg, $req);
+  return $deny unless $session;
+  my ($week, $state, $err) = resolve_week($cfg, $req->{query}{week});
+  return $err if $err;
+  my $problem = load_problem($cfg, $week) or return json_resp(404, { error => 'no problem that week' });
+  return json_resp(200, { %$problem, week => $week, state => $state,
+    closes_at => week_event_epoch($cfg, $week, 'reveal'), max_code_bytes => 0 + $cfg->{max_code_bytes} });
+}
+
+# The caller's own draft and best solution for a week.
+sub h_entry {
+  my ($cfg, $req) = @_;
+  my ($session, $deny) = require_session($cfg, $req);
+  return $deny unless $session;
+  my ($week, $state, $err) = resolve_week($cfg, $req->{query}{week});
+  return $err if $err;
+  my $uid = user_id($session->{sub});
+  my $best = read_json(best_path($cfg, $week, $uid));
+  my $draft = read_json(draft_path($cfg, $week, $uid));
+  my ($rank, $total);
+  if ($best) {
+    my $entries = week_entries($cfg, $week);
+    ($rank, $total) = (rank_of($entries, $uid), scalar @$entries);
+    $best = { %$best, rank => $rank, total => $total };
+  }
+  return json_resp(200, { week => $week, state => $state, draft => $draft, best => $best });
+}
+
+# Shared by draft and submit: a signed-in user, a JSON body, an open week with a problem, and a string `code`.
+# -> ($session, $week, $code) or (undef, undef, undef, $error_response)
+sub code_request {
+  my ($cfg, $req) = @_;
+  my ($session, $deny) = require_session($cfg, $req);
+  return (undef, undef, undef, $deny) unless $session;
+  my ($body, $bad) = json_body($cfg, $req);
+  return (undef, undef, undef, $bad) unless $body;
+  my ($week, $state, $err) = resolve_week($cfg, $body->{week});
+  return (undef, undef, undef, $err) if $err;
+  return (undef, undef, undef, json_resp(403, { error => 'this week is closed' })) unless $state eq 'open';
+  return (undef, undef, undef, json_resp(404, { error => 'no problem that week' })) unless -f problem_dir($cfg, $week) . '/problem.md';
+  my $code = $body->{code};
+  return (undef, undef, undef, json_resp(400, { error => 'code must be a string' })) if !defined $code || ref $code;
+  return ($session, $week, $code);
+}
+
+sub too_big { return json_resp(413, { error => "code is over the $_[0]{max_code_bytes} byte limit" }) }
+
+# Saves work in progress. Any code is fine (it doesn't have to pass), and only its owner ever sees it.
+sub h_draft {
+  my ($cfg, $req) = @_;
+  my ($session, $week, $code, $err) = code_request($cfg, $req);
+  return $err if $err;
+  return too_big($cfg) if utf8_length($code) > $cfg->{max_code_bytes};
+  my $uid = user_id($session->{sub});
+  ensure_dir(week_dir($cfg, $week));
+  write_json_atomic(draft_path($cfg, $week, $uid), { code => $code, saved_at => now($cfg) });
+  return json_resp(200, { saved => JSON::PP::true });
+}
+
+# The browser only enables Submit once every case passes; the server can't re-run the code,
+# so it records the claim. A submission replaces the user's best only if it is shorter.
+sub h_submit {
+  my ($cfg, $req) = @_;
+  my ($session, $week, $code, $err) = code_request($cfg, $req);
+  return $err if $err;
+  $code = js_trim($code);
+  return json_resp(400, { error => 'code is empty' }) unless length $code;
+  my $bytes = utf8_length($code);
+  return too_big($cfg) if $bytes > $cfg->{max_code_bytes};
+
+  my $uid = user_id($session->{sub});
+  get_account($cfg, $session);   # make sure there is a name to show
+  ensure_dir(week_dir($cfg, $week));
+  my $now = now($cfg);
+  my ($improved, $best_bytes) = with_lock(lock_path($cfg, $week, $uid), sub {
+    my $best = read_json(best_path($cfg, $week, $uid));
+    my $better = !$best || $bytes < $best->{bytes};
+    write_json_atomic(best_path($cfg, $week, $uid), { code => $code, bytes => $bytes, submitted_at => $now }) if $better;
+    write_json_atomic(draft_path($cfg, $week, $uid), { code => $code, saved_at => $now });
+    return ($better ? 1 : 0, $better ? $bytes : $best->{bytes});
+  });
+  my $entries = week_entries($cfg, $week);
+  return json_resp(200, { improved => ($improved ? JSON::PP::true : JSON::PP::false), bytes => $bytes,
+    best_bytes => $best_bytes, rank => rank_of($entries, $uid), total => scalar @$entries });
+}
+
+# Public. Rows carry a display name and score only. Code is added for signed-in callers once the
+# week is revealed, and always for the caller's own row (also returned separately as `mine`).
+sub h_leaderboard {
+  my ($cfg, $req) = @_;
+  my $now = now($cfg);
+  my $param = $req->{query}{week};
+  if (!defined $param) {
+    my $current = current_week($cfg, $now);
+    return json_resp(404, { error => 'no such week' }) if $current < 0;
+    $param = $current;
+  }
+  my ($week, $state, $err) = resolve_week($cfg, $param);
+  return $err if $err;
+
+  my $session = load_session($cfg, $req);
+  my $me = $session ? user_id($session->{sub}) : '';
+  my $limit = defined $req->{query}{limit} && $req->{query}{limit} =~ /^\d+$/ && $req->{query}{limit} > 0 ? $req->{query}{limit} : 100;
+  $limit = 200 if $limit > 200;
+
+  my $entries = week_entries($cfg, $week);
+  my @rows;
+  my $mine;
+  for my $i (0 .. $#$entries) {
+    my $entry = $entries->[$i];
+    my $is_mine = $session && $entry->{uid} eq $me;
+    my $row = { rank => $i + 1, name => $entry->{name}, bytes => $entry->{bytes}, submitted_at => $entry->{submitted_at} };
+    $row->{code} = $entry->{code} if $session && ($state eq 'revealed' || $is_mine);
+    $row->{mine} = JSON::PP::true if $is_mine;
+    $mine = $row if $is_mine;
+    push @rows, $row if $i < $limit;
+  }
+  return json_resp(200, { week => $week, state => $state, total => scalar @$entries, entries => \@rows, mine => $mine });
+}
+
+# Public: every finished week that has a problem, newest first, with its winner.
+sub h_archive {
+  my ($cfg, $req) = @_;
+  my $now = now($cfg);
+  my @weeks;
+  for my $week (reverse 0 .. current_week($cfg, $now)) {
+    next unless week_state($cfg, $week, $now) eq 'revealed';
+    my $problem = load_problem($cfg, $week) or next;
+    my $entries = week_entries($cfg, $week);
+    push @weeks, { week => $week, title => $problem->{title}, tags => $problem->{tags}, entries => scalar @$entries,
+      winner => @$entries ? { name => $entries->[0]{name}, bytes => $entries->[0]{bytes} } : undef };
+  }
+  return json_resp(200, { weeks => \@weeks });
+}
+
+# --- Account endpoints --------------------------------------------------------
+
+sub h_account {
+  my ($cfg, $req) = @_;
+  my ($session, $deny) = require_session($cfg, $req);
+  return $deny unless $session;
+  my ($account) = get_account($cfg, $session);
+  return json_resp(200, { email => $account->{email}, google_name => $account->{google_name},
+    handle => $account->{handle}, display_name => display_name($account) });
+}
+
+# {handle: "..."} sets the public handle; an empty one goes back to the Google name.
+sub h_account_set {
+  my ($cfg, $req) = @_;
+  my ($session, $deny) = require_session($cfg, $req);
+  return $deny unless $session;
+  my ($body, $bad) = json_body($cfg, $req);
+  return $bad unless $body;
+  return json_resp(400, { error => 'handle must be a string' }) if !defined $body->{handle} || ref $body->{handle};
+  my $handle = js_trim($body->{handle});
+  return json_resp(400, { error => 'handle must be 30 characters or fewer' }) if length($handle) > 30;
+  return json_resp(400, { error => 'handle has characters that are not allowed' }) if $handle =~ /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/;
+
+  my ($account, $uid) = get_account($cfg, $session);
+  my $result = with_lock(accounts_lock($cfg), sub {
+    if (length $handle) {
+      for my $file (list_dir("$cfg->{data_dir}/accounts")) {
+        next unless $file =~ /^([0-9a-f]{40})\.json$/ && $1 ne $uid;
+        my $other = read_json("$cfg->{data_dir}/accounts/$file") or next;
+        return json_resp(409, { error => 'that name is already taken' }) if fc(display_name($other)) eq fc($handle);
+      }
+    }
+    my $fresh = read_json(account_path($cfg, $uid)) || $account;
+    if (length $handle) { $fresh->{handle} = $handle } else { delete $fresh->{handle} }
+    write_json_atomic(account_path($cfg, $uid), $fresh);
+    return json_resp(200, { handle => $fresh->{handle}, display_name => display_name($fresh) });
+  });
+  return $result;
+}
+
+# Removes everything stored about one account: the account file, all drafts and bests in every week,
+# and every session for it. The account file goes last so a half-finished delete can be retried.
+sub delete_user_data {
+  my ($cfg, $uid, $sub) = @_;
+  for my $week (list_dir("$cfg->{data_dir}/submissions")) {
+    next unless $week =~ /^\d+$/;
+    my $dir = "$cfg->{data_dir}/submissions/$week";
+    unlink "$dir/$uid.json", "$dir/$uid.draft.json", "$dir/$uid.lock";
+  }
+  my $sessions = "$cfg->{data_dir}/sessions";
+  for my $file (list_dir($sessions)) {
+    my $session = read_json("$sessions/$file");
+    unlink "$sessions/$file" if $session && defined $session->{sub} && $session->{sub} eq $sub;
+  }
+  with_lock(accounts_lock($cfg), sub { unlink account_path($cfg, $uid) });
+}
+
+# {confirm_email: "..."} must match the signed-in email. There is no undo.
+sub h_account_delete {
+  my ($cfg, $req) = @_;
+  my ($session, $deny) = require_session($cfg, $req);
+  return $deny unless $session;
+  my ($body, $bad) = json_body($cfg, $req);
+  return $bad unless $body;
+  my $confirm = defined $body->{confirm_email} && !ref $body->{confirm_email} ? lc js_trim($body->{confirm_email}) : '';
+  return json_resp(400, { error => 'type your email address to confirm' }) unless length $confirm && $confirm eq lc $session->{email};
+  delete_user_data($cfg, user_id($session->{sub}), $session->{sub});
+  return json_resp(200, { deleted => JSON::PP::true }, clear_cookie('golf_session', $cfg->{base_path}));
 }
 
 # --- Routing ------------------------------------------------------------------
 
 my %ROUTES = (
-  login => ['GET', \&h_login],
-  callback => ['GET', \&h_callback],
-  logout => ['GET', \&h_logout],
-  me => ['GET', \&h_me],
+  login => { GET => \&h_login },
+  callback => { GET => \&h_callback },
+  logout => { GET => \&h_logout },
+  me => { GET => \&h_me },
+  current => { GET => \&h_current },
+  problem => { GET => \&h_problem },
+  entry => { GET => \&h_entry },
+  draft => { POST => \&h_draft },
+  submit => { POST => \&h_submit },
+  leaderboard => { GET => \&h_leaderboard },
+  archive => { GET => \&h_archive },
+  account => { GET => \&h_account, POST => \&h_account_set },
+  'account/delete' => { POST => \&h_account_delete },
 );
 
-# $req: { method, path, query => {}, cookies => {} }  ->  response hashref
+# $req: { method, path, query => {}, cookies => {}, content_type, content_length, body_fh | body }  ->  response hashref
 sub handle {
   my ($cfg, $req) = @_;
   (my $name = $req->{path}) =~ s{^/}{};
-  my $route = $ROUTES{$name} or return json_resp(404, { error => 'not found' });
-  return json_resp(405, { error => 'method not allowed' }, "Allow: $route->[0]") unless $req->{method} eq $route->[0];
-  return $route->[1]->($cfg, $req);
+  my $methods = $ROUTES{$name} or return json_resp(404, { error => 'not found' });
+  my $handler = $methods->{ $req->{method} }
+    or return json_resp(405, { error => 'method not allowed' }, 'Allow: ' . join(', ', sort keys %$methods));
+  return $handler->($cfg, $req);
 }
 
 sub run {
@@ -429,6 +853,9 @@ sub run {
     path => defined $ENV{PATH_INFO} ? $ENV{PATH_INFO} : '',
     query => parse_query($ENV{QUERY_STRING}),
     cookies => parse_cookies($ENV{HTTP_COOKIE}),
+    content_type => $ENV{CONTENT_TYPE},
+    content_length => $ENV{CONTENT_LENGTH},
+    body_fh => \*STDIN,
   };
   my $resp = eval { handle($cfg, $req) };
   if (!$resp) {
