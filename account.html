@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Account – Code Golf</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <a href="index.html"><strong>Code Golf</strong></a>
+  <nav>
+    <a href="index.html">Home</a>
+    <a href="archive.html">Archive</a>
+    <a href="play.html">Play</a>
+    <a href="account.html" id="account-link" hidden>Account</a>
+    <a href="api/login" id="auth-link">Login</a>
+  </nav>
+</header>
+
+<main>
+  <h1>Account</h1>
+  <p id="notice"></p>
+
+  <div id="account" hidden>
+    <p>Signed in as <strong id="email"></strong>.</p>
+
+    <section>
+      <h2>Public name</h2>
+      <p>This is what the leaderboard shows next to your scores. Leave it empty to use your Google name (<span id="google-name"></span>).</p>
+      <form id="handle-form">
+        <label for="handle">Handle</label>
+        <input id="handle" name="handle" maxlength="30" autocomplete="off">
+        <button>Save</button>
+      </form>
+      <p id="handle-result" role="status"></p>
+    </section>
+
+    <section>
+      <h2>Delete my data</h2>
+      <p>This permanently deletes your account and every draft and submission you've made, in every week, and signs you out. There is no undo. Type your email address to confirm.</p>
+      <form id="delete-form">
+        <label for="confirm">Email address</label>
+        <input id="confirm" name="confirm" autocomplete="off">
+        <button id="delete" disabled>Delete my data</button>
+      </form>
+      <p id="delete-result" role="status"></p>
+    </section>
+  </div>
+</main>
+
+<script type="module" src="account.js"></script>
+</body>
+</html>

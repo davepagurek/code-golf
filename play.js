@@ -1,157 +1,212 @@
-import { DEFAULT_LIMITS, byteLength, callSource, checkOutput } from "./judge.mjs";
+import { byteLength } from "./judge.mjs";
+import { createJudge } from "./judge-client.js";
+import { api, element, me, renderLeaderboard, renderProblem } from "./site.js";
 
-const MAX_CODE_BYTES = 2048;
-const PROBLEM = {
-  title: "Double it",
-  statement: [
-    "Write a function that takes a number and returns twice its value.",
-    "",
-    "```js",
-    "f(2)  // 4",
-    "f(-3) // -6",
-    "```",
-  ].join("\n"),
-  cases: [
-    { input: [2], output: 4 },
-    { input: [0], output: 0 },
-    { input: [-3], output: -6 },
-    { input: [1.5], output: 3 },
-    { input: [1000000], output: 2000000 },
-  ],
-};
+const notice = document.getElementById("notice");
+const title = document.getElementById("title");
 
-const cases = PROBLEM.cases;
-
-// --- Problem statement ------------------------------------------------------
-// The statement is Markdown from the repo (problems/NNN/problem.md), not user input.
-const problemEl = document.getElementById("problem");
-problemEl.innerHTML = `<h1></h1>${marked.parse(PROBLEM.statement)}`;
-problemEl.querySelector("h1").textContent = PROBLEM.title;
-// marked only tags fenced blocks (class="language-js"); highlight those with CodeMirror's JS mode.
-for (const code of problemEl.querySelectorAll("pre code.language-js, pre code.language-javascript")) {
-  const text = code.textContent;
-  code.textContent = "";
-  code.classList.add("cm-s-default");
-  CodeMirror.runMode(text, "javascript", code);
+function login() {
+  const link = element("a", "Log in");
+  link.href = "api/login";
+  return link;
 }
 
-// --- Sandbox client ---------------------------------------------------------
-// The iframe has an opaque origin, so messages are posted to "*" and trusted
-// only by checking e.source.
-const frame = document.getElementById("sandbox");
-const ready = new Promise((resolve) => {
-  const onMessage = (e) => {
-    if (e.source === frame.contentWindow && e.data && e.data.ready) {
-      removeEventListener("message", onMessage);
-      resolve();
-    }
-  };
-  addEventListener("message", onMessage);
-});
-// The iframe may have announced itself before this module ran; ask again.
-const ping = () => frame.contentWindow && frame.contentWindow.postMessage({ ping: true }, "*");
-ping();
-frame.addEventListener("load", ping);
-
-let nextId = 0;
-async function runInSandbox(program) {
-  await ready;
-  return new Promise((resolve) => {
-    const id = ++nextId;
-    const onMessage = (e) => {
-      if (e.source !== frame.contentWindow || !e.data || e.data.id !== id) return;
-      removeEventListener("message", onMessage);
-      resolve(e.data);
-    };
-    addEventListener("message", onMessage);
-    frame.contentWindow.postMessage({ id, program, timeoutMs: DEFAULT_LIMITS.timeoutMs }, "*");
-  });
+async function refreshLeaderboard(week) {
+  const board = await api(`leaderboard?week=${week}`);
+  if (board.ok) renderLeaderboard(document.getElementById("leaderboard"), board.data);
 }
 
-// --- Editor -----------------------------------------------------------------
-const editor = CodeMirror.fromTextArea(document.getElementById("code"), {
-  mode: "javascript",
-  matchBrackets: true,
-  autoCloseBrackets: true,
-  viewportMargin: Infinity,
-  indentUnit: 2,
-});
-editor.setValue("x=>x");
-
-const bytesEl = document.getElementById("bytes");
-const limitNote = document.getElementById("limit-note");
-function updateBytes() {
-  const n = byteLength(editor.getValue());
-  bytesEl.textContent = `${n} bytes`;
-  const over = n > MAX_CODE_BYTES;
-  bytesEl.classList.toggle("over", over);
-  limitNote.hidden = !over;
-  limitNote.textContent = over ? `over the ${MAX_CODE_BYTES} byte limit` : "";
-}
-editor.on("change", updateBytes);
-updateBytes();
-
-// --- Test cases -------------------------------------------------------------
-const casesEl = document.getElementById("cases");
-const detailEl = document.getElementById("detail");
-const buttons = cases.map((_, i) => {
-  const b = document.createElement("button");
-  b.type = "button";
-  b.setAttribute("aria-pressed", "false");
-  b.addEventListener("click", () => select(i));
-  casesEl.append(b);
-  return b;
-});
-
-let results = cases.map(() => null);
-let selected = null;
-
-function show(v) {
-  return v === undefined ? "undefined" : JSON.stringify(v);
-}
-
-function render() {
-  buttons.forEach((b, i) => {
-    const r = results[i];
-    const mark = r === null ? "" : r.ok ? " ✓" : " ✗";
-    b.textContent = `${i + 1}${mark}`;
-    b.setAttribute("aria-pressed", String(i === selected));
-  });
-  if (selected === null) {
-    detailEl.hidden = true;
+async function main() {
+  const user = await me;
+  const current = (await api("current")).data;
+  if (!current) {
+    notice.textContent = "Couldn't reach the server.";
     return;
   }
-  const c = cases[selected];
-  const r = results[selected];
-  const lines = [`Input:    ${show(c.input)}`, `Expected: ${show(c.output)}`];
-  if (r) lines.push(r.error ? `Error:    ${r.error}` : `Actual:   ${show(r.actual)}`);
-  detailEl.textContent = lines.join("\n");
-  detailEl.hidden = false;
-}
-
-function select(i) {
-  selected = selected === i ? null : i;
-  render();
-}
-
-const runBtn = document.getElementById("run");
-runBtn.addEventListener("click", async () => {
-  runBtn.disabled = true;
-  results = cases.map(() => null);
-  render();
-  const src = editor.getValue();
-  let timedOut = false;
-  for (let i = 0; i < cases.length; i++) {
-    if (timedOut) {
-      results[i] = { ok: false, error: "Skipped after a time limit" };
-    } else {
-      const res = await runInSandbox(callSource(src, cases[i].input));
-      results[i] = res.error ? { ok: false, error: res.error } : checkOutput(res.json, cases[i].output);
-      timedOut = res.error === "Time limit exceeded";
-    }
-    render();
+  if (current.state === "none") {
+    notice.textContent = "There's no problem this week. Check back on Monday.";
+    return;
   }
-  runBtn.disabled = false;
-});
 
-render();
+  const week = current.week;
+  title.textContent = current.title;
+  title.hidden = false;
+  document.getElementById("leaderboard-section").hidden = false;
+  refreshLeaderboard(week);
+
+  if (!user) {
+    notice.replaceChildren(login(), " to play.");
+    return;
+  }
+  const open = current.state === "open";
+  if (!open) {
+    const archive = element("a", "the archive");
+    archive.href = `archive.html?week=${week}`;
+    notice.replaceChildren("This week is over, so submissions are closed. You can still try the problem here. Solutions are in ", archive, ".");
+  }
+
+  const problem = await api(`problem?week=${week}`);
+  if (!problem.ok) {
+    notice.textContent = problem.data && problem.data.error ? problem.data.error : "Couldn't load the problem.";
+    return;
+  }
+  setUpGame({ week, open, problem: problem.data, entry: (await api(`entry?week=${week}`)).data });
+}
+
+function setUpGame({ week, open, problem, entry }) {
+  const cases = problem.cases;
+  const maxBytes = problem.max_code_bytes;
+  const judge = createJudge(document.getElementById("sandbox"));
+
+  title.hidden = true; // the problem section has its own heading
+  document.getElementById("game").hidden = false;
+  document.getElementById("problem").replaceChildren();
+  renderProblem(document.getElementById("problem"), problem);
+
+  // --- Editor ---------------------------------------------------------------
+  const editor = CodeMirror.fromTextArea(document.getElementById("code"), {
+    mode: "javascript",
+    matchBrackets: true,
+    autoCloseBrackets: true,
+    viewportMargin: Infinity,
+    indentUnit: 2,
+  });
+  const saved = entry && (entry.draft || entry.best);
+  editor.setValue(saved ? saved.code : "x=>x");
+
+  const bytesEl = document.getElementById("bytes");
+  const limitNote = document.getElementById("limit-note");
+  function updateBytes() {
+    const n = byteLength(editor.getValue());
+    bytesEl.textContent = `${n} bytes`;
+    const over = n > maxBytes;
+    bytesEl.classList.toggle("over", over);
+    limitNote.hidden = !over;
+    limitNote.textContent = over ? `over the ${maxBytes} byte limit` : "";
+  }
+
+  // --- Test cases -----------------------------------------------------------
+  const casesEl = document.getElementById("cases");
+  const detailEl = document.getElementById("detail");
+  const buttons = cases.map((_, i) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.setAttribute("aria-pressed", "false");
+    b.addEventListener("click", () => {
+      selected = selected === i ? null : i;
+      render();
+    });
+    casesEl.append(b);
+    return b;
+  });
+
+  let results = cases.map(() => null);
+  let selected = null;
+  let running = false;
+  let passedSource = null; // the exact text that passed every case in the last run
+
+  const show = (v) => (v === undefined ? "undefined" : JSON.stringify(v));
+  function render() {
+    buttons.forEach((b, i) => {
+      const r = results[i];
+      b.textContent = `${i + 1}${r === null ? "" : r.ok ? " ✓" : " ✗"}`;
+      b.setAttribute("aria-pressed", String(i === selected));
+    });
+    if (selected === null) {
+      detailEl.hidden = true;
+      return;
+    }
+    const c = cases[selected];
+    const r = results[selected];
+    const lines = [`Input:    ${show(c.input)}`, `Expected: ${show(c.output)}`];
+    if (r) lines.push(r.error ? `Error:    ${r.error}` : `Actual:   ${show(r.actual)}`);
+    detailEl.textContent = lines.join("\n");
+    detailEl.hidden = false;
+  }
+
+  // --- Run, submit ------------------------------------------------------------
+  const runBtn = document.getElementById("run");
+  const submitBtn = document.getElementById("submit");
+  const submitResult = document.getElementById("submit-result");
+  submitBtn.hidden = !open;
+
+  // Submit is only available for code that has just passed every case, unchanged since.
+  function updateSubmit() {
+    const src = editor.getValue();
+    submitBtn.disabled = !(open && !running && passedSource !== null && src === passedSource && byteLength(src) > 0 && byteLength(src) <= maxBytes);
+  }
+
+  runBtn.addEventListener("click", async () => {
+    const src = editor.getValue();
+    running = true;
+    runBtn.disabled = true;
+    passedSource = null;
+    submitResult.textContent = "";
+    results = cases.map(() => null);
+    render();
+    updateSubmit();
+    const outcome = await judge.runCases(src, cases, (i, result) => {
+      results[i] = result;
+      render();
+    });
+    passedSource = outcome.every((r) => r.ok) ? src : null;
+    running = false;
+    runBtn.disabled = false;
+    updateSubmit();
+  });
+
+  const bestEl = document.getElementById("best");
+  function showBest(best) {
+    bestEl.textContent = best ? `Your best: ${best.bytes} bytes (rank ${best.rank} of ${best.total}).` : open ? "You haven't submitted yet." : "";
+  }
+  showBest(entry && entry.best);
+
+  submitBtn.addEventListener("click", async () => {
+    submitBtn.disabled = true;
+    const res = await api("submit", { method: "POST", body: { week, code: editor.getValue() } });
+    if (!res.ok) {
+      submitResult.textContent = res.data && res.data.error ? res.data.error : "Submit failed.";
+    } else if (res.data.improved) {
+      submitResult.textContent = `Submitted: ${res.data.bytes} bytes. Rank ${res.data.rank} of ${res.data.total}.`;
+    } else {
+      submitResult.textContent = `Not shorter than your best (${res.data.best_bytes} bytes), so your best is unchanged. Rank ${res.data.rank} of ${res.data.total}.`;
+    }
+    const fresh = await api(`entry?week=${week}`);
+    if (fresh.ok) showBest(fresh.data.best);
+    refreshLeaderboard(week);
+    updateSubmit();
+  });
+
+  // --- Draft autosave: never runs the code, only stores the text ---------------
+  const saveStatus = document.getElementById("save-status");
+  let lastSaved = editor.getValue();
+  let saveTimer = null;
+  async function saveDraft({ keepalive = false } = {}) {
+    clearTimeout(saveTimer);
+    const code = editor.getValue();
+    if (!open || code === lastSaved || byteLength(code) > maxBytes) return;
+    lastSaved = code;
+    const res = await api("draft", { method: "POST", body: { week, code }, keepalive });
+    saveStatus.textContent = res.ok ? "Draft saved" : "Couldn't save draft";
+  }
+
+  editor.on("change", () => {
+    updateBytes();
+    if (!running) {
+      results = cases.map(() => null);
+      render();
+    }
+    updateSubmit();
+    saveStatus.textContent = "";
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(saveDraft, 1000);
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") saveDraft({ keepalive: true });
+  });
+
+  updateBytes();
+  render();
+}
+
+main();

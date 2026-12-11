@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Code Golf</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <a href="index.html"><strong>Code Golf</strong></a>
+  <nav>
+    <a href="index.html">Home</a>
+    <a href="archive.html">Archive</a>
+    <a href="play.html">Play</a>
+    <a href="account.html" id="account-link" hidden>Account</a>
+    <a href="api/login" id="auth-link">Login</a>
+  </nav>
+</header>
+
+<main>
+  <h1 id="title">Code Golf</h1>
+  <p id="status"></p>
+  <form action="play.html" id="play-form" hidden><button>Play</button></form>
+
+  <section id="top-section" hidden>
+    <h2>Top scores</h2>
+    <div id="top"></div>
+  </section>
+</main>
+
+<script type="module" src="index.js"></script>
+</body>
+</html>

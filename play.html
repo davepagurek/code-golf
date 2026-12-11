@@ -17,23 +17,39 @@
     <a href="index.html">Home</a>
     <a href="archive.html">Archive</a>
     <a href="play.html">Play</a>
+    <a href="account.html" id="account-link" hidden>Account</a>
     <a href="api/login" id="auth-link">Login</a>
   </nav>
 </header>
 
-<main class="columns">
-  <section id="problem"></section>
+<main>
+  <h1 id="title" hidden></h1>
+  <p id="notice"></p>
 
-  <section>
-    <textarea id="code" aria-label="Your solution"></textarea>
-    <p><span id="bytes">0 bytes</span> <span id="limit-note" class="over" hidden></span></p>
-    <p><button id="run" type="button">Run</button></p>
-    <div id="cases" role="group" aria-label="Test cases"></div>
-    <pre id="detail" hidden></pre>
+  <div id="game" class="columns" hidden>
+    <section id="problem"></section>
+
+    <section>
+      <textarea id="code" aria-label="Your solution"></textarea>
+      <p><span id="bytes">0 bytes</span> <span id="limit-note" class="over" hidden></span> <span id="save-status"></span></p>
+      <p>
+        <button id="run" type="button">Run</button>
+        <button id="submit" type="button" disabled>Submit</button>
+      </p>
+      <p id="submit-result"></p>
+      <p id="best"></p>
+      <div id="cases" role="group" aria-label="Test cases"></div>
+      <pre id="detail" hidden></pre>
+    </section>
+  </div>
+
+  <section id="leaderboard-section" hidden>
+    <h2>Leaderboard</h2>
+    <div id="leaderboard"></div>
   </section>
 </main>
 
-<!-- Submissions run in here: opaque origin, no network, one Worker per test case. -->
+<!-- Solutions run in here: opaque origin, no network, one Worker per test case. -->
 <iframe id="sandbox" src="sandbox.html" sandbox="allow-scripts" title="sandbox" hidden></iframe>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js" integrity="sha384-ZYmwuq4n2gOcNxMSiJ6jyTj+BbIrilr7p6dlq6q5nmSWKmsH9UU4K1qqjycMkfmR" crossorigin="anonymous"></script>
