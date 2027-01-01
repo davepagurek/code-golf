@@ -91,10 +91,28 @@ table { border-collapse: collapse; }
 .code-row p { margin: 0 0 0.5rem; }
 .code-row pre {
   margin: 0 0 0.5rem;
+  padding: 0.5rem 0.75rem;
+  background: #f6f8fa;
+  border: 1px solid #d0d7de;
+  border-radius: 4px;
   overflow-x: visible;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.revisions { margin: 0; padding-left: 2rem; }
+.revisions li { margin-top: 0.75rem; }
+
+/* A revision against the one before it: the old line, then the new one, with the changed characters darker. */
+.diff-del, .diff-ins { display: block; margin: 0 -0.75rem; padding: 0.25rem 0.75rem 0.25rem 2rem; text-indent: -1.25rem; }
+.diff-del::before, .diff-ins::before { display: inline-block; width: 1.25rem; text-indent: 0; }
+.diff-del { background: #ffebe9; }
+.diff-del::before { content: "-"; }
+.diff-ins { background: #dafbe1; }
+.diff-ins::before { content: "+"; }
+.diff-del del, .diff-ins ins { text-decoration: none; }
+.diff-del del { background: #ffb3ad; }
+.diff-ins ins { background: #8ee6a1; }
+
 th, td { text-align: left; padding: 0.25rem 1rem 0.25rem 0; vertical-align: top; }
 
 label { display: block; }

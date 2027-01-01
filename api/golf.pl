@@ -576,8 +576,16 @@ sub best_path { return week_dir($_[0], $_[1]) . "/$_[2].json" }
 sub draft_path { return week_dir($_[0], $_[1]) . "/$_[2].draft.json" }
 sub lock_path { return week_dir($_[0], $_[1]) . "/$_[2].lock" }
 
+# Every solution that became the user's best, oldest first. The last one is the current best.
+# Files written before revisions were kept only know the best itself.
+sub revisions_of {
+  my ($best) = @_;
+  return $best->{revisions} if ref $best->{revisions} eq 'ARRAY' && @{ $best->{revisions} };
+  return [ { map { $_ => $best->{$_} } qw(code bytes submitted_at) } ];
+}
+
 # Every user's best solution for a week, best first (fewest bytes, then earliest).
-# People whose account is gone are left out. -> [{ uid, name, bytes, submitted_at, code }]
+# People whose account is gone are left out. -> [{ uid, name, bytes, submitted_at, code, revisions }]
 sub week_entries {
   my ($cfg, $week) = @_;
   my @entries;
@@ -587,7 +595,7 @@ sub week_entries {
     my $best = read_json(best_path($cfg, $week, $uid)) or next;
     my $account = read_json(account_path($cfg, $uid)) or next;
     push @entries, { uid => $uid, name => display_name($account), bytes => 0 + $best->{bytes},
-      submitted_at => 0 + $best->{submitted_at}, code => $best->{code} };
+      submitted_at => 0 + $best->{submitted_at}, code => $best->{code}, revisions => revisions_of($best) };
   }
   return [ sort { $a->{bytes} <=> $b->{bytes} || $a->{submitted_at} <=> $b->{submitted_at} || $a->{uid} cmp $b->{uid} } @entries ];
 }
@@ -639,6 +647,7 @@ sub h_entry {
     my $entries = week_entries($cfg, $week);
     ($rank, $total) = (rank_of($entries, $uid), scalar @$entries);
     $best = { %$best, rank => $rank, total => $total };
+    delete $best->{revisions};   # shown on the leaderboard once the week is revealed
   }
   return json_resp(200, { week => $week, state => $state, draft => $draft, best => $best });
 }
@@ -675,7 +684,8 @@ sub h_draft {
 }
 
 # The browser only enables Submit once every case passes; the server can't re-run the code,
-# so it records the claim. A submission replaces the user's best only if it is shorter.
+# so it records the claim. A submission replaces the user's best only if it is shorter,
+# and each new best is also added to `revisions`, so the reveal can show how they got there.
 sub h_submit {
   my ($cfg, $req) = @_;
   my ($session, $week, $code, $err) = code_request($cfg, $req);
@@ -692,7 +702,11 @@ sub h_submit {
   my ($improved, $best_bytes) = with_lock(lock_path($cfg, $week, $uid), sub {
     my $best = read_json(best_path($cfg, $week, $uid));
     my $better = !$best || $bytes < $best->{bytes};
-    write_json_atomic(best_path($cfg, $week, $uid), { code => $code, bytes => $bytes, submitted_at => $now }) if $better;
+    if ($better) {
+      my $new = { code => $code, bytes => $bytes, submitted_at => $now };
+      my @revisions = ($best ? @{ revisions_of($best) } : (), $new);
+      write_json_atomic(best_path($cfg, $week, $uid), { %$new, revisions => \@revisions });
+    }
     write_json_atomic(draft_path($cfg, $week, $uid), { code => $code, saved_at => $now });
     return ($better ? 1 : 0, $better ? $bytes : $best->{bytes});
   });
@@ -703,6 +717,7 @@ sub h_submit {
 
 # Public. Rows carry a display name and score only. Code is added for signed-in callers once the
 # week is revealed, and always for the caller's own row (also returned separately as `mine`).
+# `revisions` are added for signed-in callers once the week is revealed.
 sub h_leaderboard {
   my ($cfg, $req) = @_;
   my $now = now($cfg);
@@ -728,6 +743,7 @@ sub h_leaderboard {
     my $is_mine = $session && $entry->{uid} eq $me;
     my $row = { rank => $i + 1, name => $entry->{name}, bytes => $entry->{bytes}, submitted_at => $entry->{submitted_at} };
     $row->{code} = $entry->{code} if $session && ($state eq 'revealed' || $is_mine);
+    $row->{revisions} = $entry->{revisions} if $session && $state eq 'revealed';
     $row->{mine} = JSON::PP::true if $is_mine;
     $mine = $row if $is_mine;
     push @rows, $row if $i < $limit;

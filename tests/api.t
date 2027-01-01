@@ -203,6 +203,9 @@ my $mal = login_as('u-mal', 'mal@usebutter.com', 'Mallory');
   }
   waitpid($_, 0) for @pids;
   is(body(get('/entry', { week => 0 }, $mal))->{best}{bytes}, 9, 'racing submissions keep the shortest');
+  my @raced = map { $_->{bytes} } @{ Golf::read_json(Golf::best_path($cfg, 0, Golf::user_id('u-mal')))->{revisions} };
+  is_deeply(\@raced, [sort { $b <=> $a } @raced], 'racing submissions leave revisions that only get shorter');
+  is($raced[-1], 9, '...ending at the best');
   ok(Golf::read_json(Golf::best_path($cfg, 0, Golf::user_id('u-mal'))), 'and leave a readable file');
   is(scalar(grep { /\.tmp\./ } Golf::list_dir(Golf::week_dir($cfg, 0))), 0, 'with no temp files left behind');
 }
@@ -231,6 +234,7 @@ my $T = $CLOCK{week1_open};
   is_deeply([@$r{qw(improved bytes best_bytes rank)}], [JSON::PP::false, 14, 8, 3], 'ada: a longer one does not replace her best');
   my $e = body(get('/entry', { week => 1 }, $ada));
   is($e->{best}{code}, "s=>s+'c'", 'her best is untouched');
+  ok(!exists $e->{best}{revisions}, 'entry does not carry revisions');
   is($e->{draft}{code}, "s=>s+'long!!!'", 'but her draft is the latest submission');
 
   at($T + 300);
@@ -253,6 +257,7 @@ my $T = $CLOCK{week1_open};
   is_deeply([map { exists $_->{code} ? $_->{name} : () } @{ $mine->{entries} }], ['Ada Lovelace'], 'signed in during the week: only your own code');
   is($mine->{entries}[2]{code}, "s=>s+'c'", 'and it is your best');
   ok($mine->{entries}[2]{mine}, 'your row is marked');
+  ok(!grep({ exists $_->{revisions} } @{ $pub->{entries} }, @{ $mine->{entries} }), 'no revisions before the reveal');
   is($mine->{mine}{rank}, 3, 'mine is also returned on its own');
 
   my $limited = body(get('/leaderboard', { week => 1, limit => 2 }, $ada));
@@ -285,12 +290,35 @@ my $T = $CLOCK{week1_open};
   ok(!grep({ exists $_->{code} } @{ $pub->{entries} }), 'the public still never sees code');
   my $in = body(get('/leaderboard', { week => 1 }, $linus));
   is_deeply([map { $_->{code} } @{ $in->{entries} }], ["s=>s+'a'", "s=>s+'b'", "s=>s+'c'"], 'signed-in users see every best solution');
+  ok(!grep({ exists $_->{revisions} } @{ $pub->{entries} }), 'the public never sees revisions');
+  is_deeply($in->{entries}[2]{revisions}, [
+    { code => "s=>s+'abc'", bytes => 10, submitted_at => $T },
+    { code => "s=>s+'c'", bytes => 8, submitted_at => $T + 180 },
+  ], "signed-in users see ada's improvements in order, without the longer one");
+  is_deeply([map { $_->{code} } @{ $in->{entries}[0]{revisions} }], ["s=>s+'a'"], 'an equal-length submission is not a revision');
   is(post('/submit', { week => 1, code => 's=>1' }, $ada)->{status}, 403, 'submissions are closed');
   is(post('/draft', { week => 1, code => 's=>1' }, $ada)->{status}, 403, 'drafts are closed');
   is(body(get('/entry', { week => 1 }, $ada))->{best}{code}, "s=>s+'c'", 'you can still read your own entry');
   is(body(get('/problem', { week => 1 }, $ada))->{state}, 'revealed', 'problem says revealed');
   is_deeply([map { $_->{week} } @{ body(get('/archive'))->{weeks} }], [1, 0], 'archive lists week 1 now, newest first');
   is_deeply(body(get('/archive'))->{weeks}[0]{winner}, { name => 'Grace Hopper', bytes => 8 }, 'with its winner');
+  at(\'week1_open');
+}
+
+# --- bests saved before revisions were kept ----------------------------------------------------------
+{
+  my $path = Golf::best_path($cfg, 1, Golf::user_id('u-linus'));
+  my $original = Golf::read_json($path);
+  my $old = { code => "s=>s+'b'", bytes => 8, submitted_at => $T + 120 };
+  my $linus_row = sub { (grep { $_->{name} eq 'Linus T' } @{ body(get('/leaderboard', { week => 1 }, $ada))->{entries} })[0] };
+  Golf::write_json_atomic($path, $old);
+  at(\'week1_revealed');
+  is_deeply($linus_row->()->{revisions}, [$old], 'an old file shows its best as the only revision');
+  at($T + 400);
+  post('/submit', { week => 1, code => 's=>s+1' }, $linus);
+  at(\'week1_revealed');
+  is_deeply($linus_row->()->{revisions}, [$old, { code => 's=>s+1', bytes => 6, submitted_at => $T + 400 }], 'and improving on it keeps it as the first revision');
+  Golf::write_json_atomic($path, $original);
   at(\'week1_open');
 }
 

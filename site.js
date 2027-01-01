@@ -1,6 +1,8 @@
 // Shared by every page: the header's login state, the API helper, and the pieces of
 // rendering that more than one page needs. Everything dynamic goes in through textContent.
 
+import { diffChars, oneLine } from "./diff.js";
+
 export async function api(path, { method = "GET", body, keepalive = false } = {}) {
   try {
     const res = await fetch(`api/${path}`, {
@@ -112,10 +114,68 @@ export function renderProblem(container, problem) {
   container.replaceChildren(element("h1", problem.title), body);
 }
 
+// One side of a diff as a line of highlighted code, with the changed characters in <del> or <ins>.
+function diffLine(parts, tag) {
+  const line = element("code");
+  line.className = `diff-${tag}`;
+  let part = 0;
+  let used = 0;   // how much of parts[part] has been written
+  const write = (text, style) => {
+    while (text) {
+      const { text: whole, changed } = parts[part];
+      const piece = text.slice(0, whole.length - used);
+      const span = element("span", piece);
+      if (style) span.className = style.replace(/\S+/g, "cm-$&");
+      if (changed) {
+        const mark = element(tag);
+        mark.append(span);
+        line.append(mark);
+      } else {
+        line.append(span);
+      }
+      text = text.slice(piece.length);
+      used += piece.length;
+      if (used === whole.length) part++, used = 0;
+    }
+  };
+  const source = parts.map((p) => p.text).join("");
+  if (typeof CodeMirror === "undefined") {
+    write(source);
+  } else {
+    line.classList.add("cm-s-default");
+    CodeMirror.runMode(source, "javascript", write);
+  }
+  return line;
+}
+
+// Every version someone submitted on the way to their best, oldest first, as a numbered list. Each one
+// after the first is a diff against the version before it. Code is shown on one line.
+function renderRevisions(revisions) {
+  const list = element("ol");
+  list.className = "revisions";
+  revisions.forEach((revision, i) => {
+    const previous = revisions[i - 1];
+    const saved = previous ? ` (−${previous.bytes - revision.bytes})` : "";
+    const pre = element("pre");
+    if (previous && oneLine(previous.code) !== oneLine(revision.code)) {
+      const diff = diffChars(oneLine(previous.code), oneLine(revision.code));
+      pre.append(diffLine(diff.before, "del"), diffLine(diff.after, "ins"));
+    } else {
+      const code = element("code");
+      highlightCode(code, oneLine(revision.code));
+      pre.append(code);
+    }
+    const item = element("li");
+    item.append(element("p", `${revision.bytes} bytes${saved}, ${formatTime(revision.submitted_at)}`), pre);
+    list.append(item);
+  });
+  return list;
+}
+
 // board = the leaderboard endpoint's response. Entries that carry `code` get a Show/Hide button in a
 // "Code" column (unless showCode is false); it opens the code in a full-width row directly below the
-// entry, where long one-liners wrap. If `rerun` is given, that row also gets a Re-run button that calls
-// rerun(code, resultElement, button).
+// entry, on one line (display only) that wraps. If `rerun` is given, that row also gets a Re-run button that calls
+// rerun(code, resultElement, button). Entries with more than one revision get a Show revisions button there.
 export function renderLeaderboard(container, board, { rerun, showCode = true } = {}) {
   if (!board.entries.length) {
     container.replaceChildren(element("p", "No submissions yet."));
@@ -159,7 +219,7 @@ export function renderLeaderboard(container, board, { rerun, showCode = true } =
         codeCell.colSpan = columns;
         const pre = element("pre");
         const code = element("code");
-        highlightCode(code, entry.code);
+        highlightCode(code, oneLine(entry.code));
         pre.append(code);
         codeCell.append(pre);
 
@@ -173,7 +233,7 @@ export function renderLeaderboard(container, board, { rerun, showCode = true } =
         let showingFormatted = false;
         format.addEventListener("click", async () => {
           if (showingFormatted) {
-            highlightCode(code, entry.code);
+            highlightCode(code, oneLine(entry.code));
             showingFormatted = false;
             format.textContent = "Format";
             note.hidden = true;
@@ -211,6 +271,23 @@ export function renderLeaderboard(container, board, { rerun, showCode = true } =
           actions.append(" ", button, " ", result);
         }
         codeCell.append(actions, note);
+        if (entry.revisions && entry.revisions.length > 1) {
+          const list = element("div");
+          list.id = `revisions-${i}`;
+          list.hidden = true;
+          const button = element("button", "Show revisions");
+          button.type = "button";
+          button.setAttribute("aria-expanded", "false");
+          button.setAttribute("aria-controls", list.id);
+          button.addEventListener("click", () => {
+            if (!list.firstChild) list.append(renderRevisions(entry.revisions));
+            list.hidden = !list.hidden;
+            button.textContent = list.hidden ? "Show revisions" : "Hide revisions";
+            button.setAttribute("aria-expanded", String(!list.hidden));
+          });
+          format.after(" ", button);
+          codeCell.append(list);
+        }
         codeRow.append(codeCell);
 
         toggle.addEventListener("click", () => {
